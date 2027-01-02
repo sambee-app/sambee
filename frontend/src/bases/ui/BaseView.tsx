@@ -191,7 +191,7 @@ export function BaseView({
   const [collapsedGroups, setCollapsedGroups] = useState(initial?.collapsedGroups ?? NO_GROUPS);
   const [columnMenuOpen, setColumnMenuOpen] = useState(false);
   const [editPanel, setEditPanel] = useState<EditPanel | null>(null);
-  /** These columns come first in the list of all properties. The order must not change while the list is open. */
+  /** These columns come first in the list of all properties. They must not change while the list is open. */
   const [listedColumns, setListedColumns] = useState<readonly string[]>([]);
   const [summaryMenu, setSummaryMenu] = useState<{ columnId: string; anchor: TableMenuRequest["anchor"] } | null>(null);
   const [question, setQuestion] = useState<EditQuestion | null>(null);

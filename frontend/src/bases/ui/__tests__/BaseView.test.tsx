@@ -23,7 +23,7 @@ import type {
 } from "../../protocol";
 import type { CellValue } from "../../values";
 import { BaseView, type BaseViewMemory } from "../BaseView";
-import { LOADING_INDICATOR_DELAY_MS } from "../tableConstants";
+import { BASE_TABLE, LOADING_INDICATOR_DELAY_MS } from "../tableConstants";
 
 vi.mock("@tanstack/react-virtual", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-virtual")>()),
@@ -1209,6 +1209,42 @@ describe("BaseView", () => {
       expect(source.last("edit-cell").value).toEqual(text("Ope"));
     });
 
+    /** Opens a base with one property. The editor of the first row is open. */
+    const openValues = async (values: readonly CellValue[], type: "text" | "list") => {
+      const rows = values.map((value, index): BaseRow => ({ id: `${index}.md`, cells: [text(`Note ${index}`), value] }));
+      const columns: BaseColumn[] = [COLUMNS[0] as BaseColumn, { id: "note.origin", label: "Origin", type, source: "note" }];
+      const { user } = open({
+        data: { revision: "1", settings: { columns, rowHeight: "short", total: rows.length }, rows },
+        order: Uint32Array.from(rows.keys()),
+      });
+      await user.keyboard("{ArrowRight}{F2}");
+      return { user, options: () => screen.getAllByRole("option").map((option) => option.textContent) };
+    };
+
+    it.each(["text", "list"] as const)(
+      "suggests the values of a %s column from A to Z, and first the ones that start with the text",
+      async (type) => {
+        const values = ["Mexican", "Italian", "British", "Italian", "japanese"];
+        const { user, options } = await openValues(
+          [null, ...values.map((value) => (type === "text" ? text(value) : { type, items: [value] }))],
+          type
+        );
+        expect(options()).toEqual(["British", "Italian", "japanese", "Mexican"]);
+        await user.keyboard("it");
+        expect(options()).toEqual(["Italian", "British"]);
+      }
+    );
+
+    it("limits the number of suggestions, but always shows the current value at its position", async () => {
+      const values = Array.from({ length: BASE_TABLE.MAX_SUGGESTIONS + 20 }, (_, index) => text(`Value ${index}`));
+      const { user, options } = await openValues(values.toReversed(), "text");
+      expect(options()).toHaveLength(BASE_TABLE.MAX_SUGGESTIONS + 1);
+      expect(options().slice(0, 2)).toEqual(["Value 0", "Value 1"]);
+      expect(screen.getAllByRole("option").at(-1)).toHaveAttribute("aria-selected", "true");
+      await user.keyboard("Value 11");
+      expect(options()).toEqual(["Value 11", ...Array.from({ length: 10 }, (_, index) => `Value 11${index}`)]);
+    });
+
     it("closes the editor without a save if the user selects the current value", async () => {
       const { user, source, grid } = open();
       await user.keyboard("{ArrowRight}{F2}");
@@ -1256,7 +1292,15 @@ describe("BaseView", () => {
         const { user } = openLinks(link("Anna", "People/Anna.md"), link("Anna", "Archive/2025/Anna.md"));
         await user.keyboard("{ArrowRight}{F2}");
         const names = screen.getAllByRole("option").map((option) => option.textContent);
-        expect(names).toEqual(["AnnaPeople", "AnnaArchive/2025", "Note 1", "Note 2"]);
+        expect(names).toEqual(["AnnaArchive/2025", "AnnaPeople", "Note 1", "Note 2"]);
+      });
+
+      it("shows the files of the column before all other files", async () => {
+        const { user } = openLinks(link("Zoe", "People/Zoe.md"), link("Ben", "People/Ben.md"));
+        await user.keyboard("{ArrowRight}{F2}");
+        await screen.findByRole("option", { name: "Note 1" });
+        const names = () => screen.getAllByRole("option").map((option) => option.textContent);
+        expect(names()).toEqual(["Ben", "Zoe", "Note 1", "Note 2"]);
       });
 
       it("says that there is no note, and shows the file that the source finds, also after the save", async () => {

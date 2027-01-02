@@ -7,7 +7,7 @@ import { findViewIndex } from "../editBase";
 import type { Base, BaseView } from "../engine/query/base";
 import type { BaseColumn, BaseDataSource, SortKey } from "../protocol";
 import type { CellType } from "../values";
-import { propertyColumn, propertyOptions } from "./viewOptions";
+import { type PropertyOption, propertyColumn, propertyOptions } from "./viewOptions";
 
 const LOG_COMPONENT = "bases";
 
@@ -24,8 +24,8 @@ export interface ViewEdits {
   group: SortKey | null;
   /** No change is possible while a save runs. */
   isLocked: boolean;
-  /** All properties that the view can use. The ones in `first` come first. */
-  options: (first: readonly string[]) => readonly BaseColumn[];
+  /** All properties that the view can use. The ones in `columns` come first. */
+  options: (columns: readonly string[]) => readonly PropertyOption[];
 }
 
 interface ViewEditsOptions {
@@ -47,7 +47,7 @@ export function useViewEdits({ source, draft, viewId, shown, notesVersion }: Vie
   for (const { id, type } of shown) types.current.set(id, type);
   const { base } = draft;
   const hasBase = base !== null;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Other notes and other views have other properties.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Other notes have other properties.
   useEffect(() => {
     if (!hasBase) return;
     let isCurrent = true;
@@ -59,20 +59,23 @@ export function useViewEdits({ source, draft, viewId, shown, notesVersion }: Vie
     return () => {
       isCurrent = false;
     };
-  }, [source, hasBase, viewId, notesVersion]);
+  }, [source, hasBase, notesVersion]);
 
   if (!base) return null;
   const index = findViewIndex(base, viewId);
   const view = base.views?.[index];
   if (!view) return null;
+  const { sort, group } = viewOrder(view);
+  const used = [...sort, ...(group ? [group] : [])].map(({ columnId }) => columnId);
   return {
     base,
     view,
     index,
     views: namedViews(base),
     columns: viewColumnIds(view).map((id) => propertyColumn(t, base, id, types.current)),
-    ...viewOrder(view),
+    sort,
+    group,
     isLocked: draft.isSaving,
-    options: (first) => propertyOptions(t, base, { first, noteNames, types: types.current }),
+    options: (columns) => propertyOptions(t, base, { columns, used, noteNames, types: types.current }),
   };
 }

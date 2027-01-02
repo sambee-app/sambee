@@ -4,11 +4,13 @@ import { type ReactNode, type Ref, useId, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { viewerFullscreenContainer } from "../../components/Viewer/viewerSurfaces";
 import { TOUCH_TARGET_MIN_SIZE_PX } from "../../theme/constants";
-import type { BaseColumn, SortKey } from "../protocol";
+import type { SortKey } from "../protocol";
 import { BarPanel, BaseBarButton, type ColumnChoices, columnItems } from "./BaseBarControls";
 import { BaseSheet } from "./BaseSheet";
+import { endsFirstPart } from "./choiceOrder";
 import { ColumnIcon } from "./propertyIcons";
 import type { ViewEdits } from "./useViewEdits";
+import type { PropertyOption } from "./viewOptions";
 
 /** The controls for the sort order and the group. They are in panels. On phones, one sheet contains all of them. */
 
@@ -58,8 +60,8 @@ function ChoiceField({ label, showLabel, value, disabled, isTouch, width, inputR
   );
 }
 
-const columnOption = (column: BaseColumn) => (
-  <MenuItem key={column.id} value={column.id}>
+const columnOption = (column: PropertyOption, index: number, columns: readonly PropertyOption[]) => (
+  <MenuItem key={column.id} value={column.id} divider={endsFirstPart(columns, index)}>
     <Box component="span" sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
       <ColumnIcon column={column} />
       <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis" }}>
@@ -125,9 +127,8 @@ interface EditorProps {
   isTouch: boolean;
 }
 
-/** All properties. The ones that the view uses come first. */
-const viewProperties = ({ columns, sort, group, options }: ViewEdits): readonly BaseColumn[] =>
-  options([...columns.map(({ id }) => id), ...sort.map(({ columnId }) => columnId), ...(group ? [group.columnId] : [])]);
+/** All properties. The ones in the table come first. */
+const viewProperties = ({ columns, options }: ViewEdits): readonly PropertyOption[] => options(columns.map(({ id }) => id));
 
 interface SortEditorProps extends EditorProps {
   onSort: (sort: readonly SortKey[]) => void;
@@ -140,7 +141,7 @@ function SortEditor({ edits, isTouch, onSort, onMoved }: SortEditorProps) {
   const addField = useRef<HTMLInputElement>(null);
   const { sort, isLocked } = edits;
   const properties = viewProperties(edits);
-  const isFree = ({ id }: BaseColumn) => sort.every(({ columnId }) => columnId !== id);
+  const isFree = ({ id }: PropertyOption) => sort.every(({ columnId }) => columnId !== id);
   const shared = { disabled: isLocked, isTouch };
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: isTouch ? 2 : 1 }}>

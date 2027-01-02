@@ -773,12 +773,13 @@ Other keys do not start editing, so an accidental key press cannot change a note
 
 - The list marks the current value with a check mark. It is also the active entry when the list opens, so that the arrow keys start there.
 - As soon as the user types, no entry is active. Then `Enter` saves the typed text, not an entry.
-- Show at most 100 entries, because a column can have thousands of values.
+- Show at most 100 entries, because a column can have thousands of values. The list always contains the current value.
+- Sort the values from A to Z, with the same rules as for a sorted column. After the user types, show the values that start with the text first. Tags keep [their own order](#tag-suggestions), because the list shows the number of notes.
 
 **Links:**
 
 - If the user does not change the text, or selects the same file again, do not write. The cell shows only the display text, so a write would lose the path and the alias of `[[People/Anna Berg|Anna]]`.
-- Suggest the files that the column already uses first, then all other files. The table from stage A knows only the notes of the base and the files that the column uses. In stage C, the worker gives all files of the scope.
+- Suggest the files that the column already uses first, from A to Z, then all other files below a line. The table from stage A knows only the notes of the base and the files that the column uses. In stage C, the worker gives all files of the scope.
 - If several files have the same name, show their folders.
 - The name of a file, in upper or lower case, gives a working link. For another text, the list says "No note with this name". The user can still save it as a link to a missing note, as in Obsidian.
 - The worker has the last word on the target of a link. Its answer to the edit contains the value that it stores.
@@ -907,7 +908,7 @@ Start with the code that writes a base, and test it before the user interface us
 
 **Edit view:** it works like the Markdown editor and uses the same code for the edit lock, the leave question (**Save**, **Discard**, **Cancel**), and the read-only and locked messages.
 
-- **Columns:** show, hide, move, resize, and rename. Use the **Columns** menu from stage C. In **Edit view**, it saves the selection in the base, and also lists the properties that are not in the view, with the most common ones first. A new name changes only the display name.
+- **Columns:** show, hide, move, resize, and rename. Use the **Columns** menu from stage C. In **Edit view**, it saves the selection in the base, and also lists the properties that are not in the view. They are below a line, from A to Z. **Sort** and **Group** list the properties in the same order. A new name changes only the display name.
 - **Sort and group:** add, remove, and reorder.
 - **Summary:** the column menu contains **Summary**, with **None** and only the choices that fit the type of the column. Thus, a date column does not offer "Sum". The list also contains the custom summaries of the base. Users change their formulas with **Open as text**.
 
@@ -1030,7 +1031,7 @@ The list shows only what fits at the cursor. It shows plain words and inserts th
 
 | Step | The list shows | Inserted text |
 |---|---|---|
-| Property | Note properties, file facts, and formulas, with the most common first | `status`, or `note["due date"]` for a name with a space |
+| Property | Note properties, file facts, and formulas, in the same order as in **Sort** and **Group** | `status`, or `note["due date"]` for a name with a space |
 | Operator | Only operators and functions for the type of the property: "is", "is not", "contains", "has tag", or "before" for a date | ` == ` |
 | Value | The values of this property, tags, or folders | `"In progress"`, with the quotes |
 | Next part | "and", "or" | ` && `, ` \|\| ` |

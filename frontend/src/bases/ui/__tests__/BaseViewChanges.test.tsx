@@ -463,6 +463,25 @@ describe("together with changes of cells", () => {
   });
 });
 
+/** The facts about the file, the formula, and the property of the notes that the view does not show. */
+const ALL_OTHER_PROPERTIES = [
+  "All tags",
+  "Created",
+  "double",
+  "Embedded files",
+  "Extension",
+  "File",
+  "Folder",
+  "Links",
+  "Modified",
+  "Name with extension",
+  "Name without extension",
+  "owner",
+  "Path",
+  "Properties",
+  "Size",
+];
+
 describe("columns", () => {
   it("sorts, hides, and renames a column in its menu", async () => {
     const { user, draft } = await open();
@@ -570,13 +589,14 @@ describe("columns", () => {
     await waitFor(() => expect(width()).toBe(200));
   });
 
-  it("lists the other properties after the ones of the view, and keeps the order while the menu is open", async () => {
+  it("lists the other properties from A to Z after the ones of the view, and keeps the order while the menu is open", async () => {
     const { user, draft } = await open();
     await user.click(screen.getByRole("button", { name: "Columns" }));
     const list = () => screen.getAllByRole("menuitemcheckbox").map(({ textContent }) => textContent);
     await screen.findByRole("menu");
-    expect(list().slice(0, 7)).toEqual(["State", "budget", "due", "done", "owner", "double", "File"]);
     const before = list();
+    expect(before.slice(0, 4)).toEqual(["State", "budget", "due", "done"]);
+    expect(before.slice(4)).toEqual(ALL_OTHER_PROPERTIES);
     await user.click(screen.getByRole("menuitemcheckbox", { name: "owner" }));
     await user.click(screen.getByRole("menuitemcheckbox", { name: "State" }));
     expect(list()).toEqual(before);
@@ -587,6 +607,23 @@ describe("columns", () => {
 });
 
 describe("sort and group", () => {
+  it("lists the properties in the same order as for the columns", async () => {
+    const { user } = await open();
+    const list = async (field: string) => {
+      await user.click(await screen.findByRole("combobox", { name: field }));
+      const options = (await screen.findAllByRole("option")).map(({ textContent }) => textContent);
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
+      return options;
+    };
+    await user.click(screen.getByRole("button", { name: "Sort" }));
+    // The sort order already contains the budget.
+    expect(await list("Add property")).toEqual(["Name", "State", "due", "done", ...ALL_OTHER_PROPERTIES]);
+    await user.keyboard("{Escape}");
+    await user.click(await screen.findByRole("button", { name: "Group" }));
+    expect(await list("Group by")).toEqual(["No group", "Name", "State", "budget", "due", "done", ...ALL_OTHER_PROPERTIES]);
+  });
+
   it("adds, changes, reorders, and removes the properties of the sort order", async () => {
     const { user, draft } = await open();
     const sorted = (...keys: [string, string][]) =>

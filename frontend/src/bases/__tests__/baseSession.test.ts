@@ -528,15 +528,13 @@ describe("BaseSession updates", () => {
     expect(messages("base")).toHaveLength(2);
   });
 
-  it("names the properties of all notes, and starts with the ones that most notes of the view have", () => {
+  it("names the properties of all notes, also of the ones that are not in the view", () => {
     source.notes["Vault/People/Ben.md"] = "---\nCITY: Bonn\nstatus: Away\n---\n";
     open();
     query("Active");
     const properties = session.propertyNames();
-    expect(properties.slice(0, 4)).toEqual(["status", "budget", "spent", "owner"]);
-    // No note of the view has a city. A different spelling is the same property.
-    expect(properties.at(-1)).toBe("city");
-    expect(properties).toHaveLength(10);
+    expect(properties).toEqual(expect.arrayContaining(["status", "budget", "spent", "owner", "city", "CITY"]));
+    expect(new Set(properties).size).toBe(properties.length);
   });
 });
 

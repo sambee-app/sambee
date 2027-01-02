@@ -2,7 +2,8 @@ import { type LinkValue, linkToFile } from "../links";
 import { ALIASES_PROPERTY, isSamePropertyName, TAGS_PROPERTY } from "../notes/properties";
 import { type BaseColumn, type BaseGroup, type BaseRow, type RowReadOnlyReason, splitPropertyId } from "../protocol";
 import type { TagCount } from "../tagSuggestions";
-import type { CellType, CellValue, FixedValueReason } from "../values";
+import { type CellType, type CellValue, type FixedValueReason, listItemText } from "../values";
+import { sortedByText } from "./choiceOrder";
 import { BASE_TABLE } from "./tableConstants";
 
 /** Index of the header in the vertical position of the current cell. */
@@ -113,29 +114,22 @@ export function countFittingChips(labels: readonly string[], width: number, line
   return labels.length;
 }
 
-function byFrequency(values: Iterable<string>): string[] {
-  const counts = new Map<string, number>();
-  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
-  return [...counts].sort(([, left], [, right]) => right - left).map(([value]) => value);
-}
-
-/** Values of a column for suggestions. The most frequent values come first. */
+/** Values of a column for suggestions, in alphabetical order. */
 export function columnSuggestions(rows: readonly BaseRow[], column: number): string[] {
-  return byFrequency(
-    rows.flatMap((row) => {
-      const value = row.cells[column] ?? null;
-      return value?.type === "text" ? [value.value] : value?.type === "list" || value?.type === "tags" ? value.items : [];
-    })
-  );
+  const values = rows.flatMap((row) => {
+    const value = row.cells[column] ?? null;
+    return value?.type === "text" ? [value.value] : value?.type === "list" || value?.type === "tags" ? value.items : [];
+  });
+  return sortedByText([...new Set(values)], listItemText);
 }
 
-/** Files that the column already uses. The most frequent files come first. */
+/** Files that the column already uses, in alphabetical order. Files with the same name are in the order of their paths. */
 export function linkSuggestions(rows: readonly BaseRow[], column: number): LinkValue[] {
   const used = rows.flatMap((row) => {
     const value = row.cells[column] ?? null;
     return value?.type === "link" && value.target !== null ? [value.target] : [];
   });
-  return byFrequency(used).map(linkToFile);
+  return sortedByText([...new Set(used)].sort().map(linkToFile), ({ text }) => text);
 }
 
 export type FindFiles = (text: string) => Promise<readonly LinkValue[]>;

@@ -245,6 +245,6 @@ export interface BaseDataSource {
   subscribe(listener: (response: BaseResponse) => void): () => void;
   /** Files of the vault or folder whose name contains the text, for a link in the row. */
   suggestFiles(rowId: string, text: string): Promise<readonly LinkValue[]>;
-  /** The names of the properties in the notes, with the most common ones first. */
+  /** The names of the properties in the notes. Different spellings of the same property are separate names. */
   propertyNames(): Promise<readonly string[]>;
 }

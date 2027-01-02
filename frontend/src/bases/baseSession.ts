@@ -215,23 +215,14 @@ export class BaseSession {
     return this.notes ? suggestFiles(this.notes.files.keys(), this.notes.scope, text, parentFolder(rowId)) : [];
   }
 
-  /** The names of all note properties. The ones that most notes of the shown view have come first. */
+  /** The names of all note properties, with all spellings. */
   propertyNames(): readonly string[] {
-    const shown = new Set(this.shown?.data.rows.map(({ id }) => id));
-    const names = new Map<string, { name: string; shown: number; all: number }>();
-    for (const [path, { note }] of this.notes?.records ?? []) {
+    const names = new Set<string>();
+    for (const { note } of this.notes?.records.values() ?? []) {
       if (note?.properties.status !== "valid") continue;
-      for (const { name } of note.properties.entries) {
-        const key = name.toLowerCase();
-        const entry = names.get(key) ?? { name, shown: 0, all: 0 };
-        entry.all += 1;
-        if (shown.has(path)) entry.shown += 1;
-        names.set(key, entry);
-      }
+      for (const { name } of note.properties.entries) names.add(name);
     }
-    return [...names.values()]
-      .sort((left, right) => right.shown - left.shown || right.all - left.all || left.name.localeCompare(right.name))
-      .map(({ name }) => name);
+    return [...names];
   }
 
   handle(request: BaseSessionRequest): void {

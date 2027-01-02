@@ -26,8 +26,9 @@ import {
   secondaryToolbarMenuPaperSx,
 } from "../../theme/commonStyles";
 import { TOUCH_TARGET_MIN_SIZE_PX } from "../../theme/constants";
-import type { BaseColumn } from "../protocol";
+import { endsFirstPart } from "./choiceOrder";
 import { ColumnIcon } from "./propertyIcons";
+import type { PropertyOption } from "./viewOptions";
 
 const SEARCH_FIELD_WIDTH_PX = 280;
 const MENU_ICON_SIZE_PX = 18;
@@ -242,7 +243,7 @@ export function BaseViewMenu({ views, changedIds, activeId, actions, isPhone, is
 
 export interface ColumnChoices {
   /** Without the name. It opens the note, so it is always visible. */
-  columns: readonly BaseColumn[];
+  columns: readonly PropertyOption[];
   isShown: (columnId: string) => boolean;
   disabled?: boolean;
   onToggle: (columnId: string) => void;
@@ -250,7 +251,7 @@ export interface ColumnChoices {
 
 /** These must be direct children of the menu. Otherwise, the arrow keys do not work. */
 export const columnItems = ({ columns, isShown, disabled, onToggle }: ColumnChoices, isTouch: boolean): ReactNode[] =>
-  columns.map((column) => {
+  columns.map((column, index) => {
     const shown = isShown(column.id);
     return (
       <MenuItem
@@ -258,6 +259,7 @@ export const columnItems = ({ columns, isShown, disabled, onToggle }: ColumnChoi
         role="menuitemcheckbox"
         aria-checked={shown}
         dense={!isTouch}
+        divider={endsFirstPart(columns, index)}
         disabled={disabled}
         onClick={() => onToggle(column.id)}
         sx={{ color: shown ? "text.primary" : "text.secondary" }}

@@ -4,6 +4,7 @@ import type { Base, BaseView } from "../engine/query/base";
 import { type BaseColumn, type SummaryKind, splitPropertyId } from "../protocol";
 import type { CellType } from "../values";
 import { FACT_COLUMNS, summaryLabels, withColumnLabel } from "./baseText";
+import { type Choice, sortedByText } from "./choiceOrder";
 
 /** What the user can choose for a view. */
 
@@ -14,22 +15,35 @@ type ColumnTypes = ReadonlyMap<string, CellType | null>;
 export const propertyColumn = (t: TFunction, base: Base, id: string, types?: ColumnTypes): BaseColumn =>
   withColumnLabel(t, { id, label: propertyLabel(base, id), type: types?.get(id) ?? null, source: splitPropertyId(id).source });
 
-/** All properties that a view can use. The properties in `first` come first, and then `noteNames` in its order. */
-export function propertyOptions(
-  t: TFunction,
-  base: Base,
-  { first, noteNames, types }: { first: readonly string[]; noteNames: readonly string[]; types: ColumnTypes }
-): BaseColumn[] {
+export type PropertyOption = BaseColumn & Choice;
+
+interface PropertySources {
+  /** IDs of columns. They are the first part of the list, in this order. */
+  columns: readonly string[];
+  /** IDs of properties that the view also uses. It is possible that no note has them. */
+  used: readonly string[];
+  /** The names in the notes. Several names can be different spellings of the same property. */
+  noteNames: readonly string[];
+  types: ColumnTypes;
+}
+
+/** All properties that a view can use. After `columns`, they are in alphabetical order. */
+export function propertyOptions(t: TFunction, base: Base, { columns, used, noteNames, types }: PropertySources): PropertyOption[] {
   const ids = new Map<string, string>();
   const add = (id: string) => {
     const key = propertyKey(id);
     if (!ids.has(key)) ids.set(key, id);
   };
-  for (const id of first) add(id);
+  for (const id of columns) add(id);
+  const columnCount = ids.size;
+  for (const id of used) add(id);
   for (const name of noteNames) add(`note.${name}`);
   for (const name of Object.keys(base.formulas ?? {})) add(`formula.${name}`);
   for (const name of FACT_COLUMNS) add(`file.${name}`);
-  return [...ids.values()].map((id) => propertyColumn(t, base, id, types));
+  const options = [...ids.values()].map((id) => propertyColumn(t, base, id, types));
+  const others = options.slice(columnCount).map((option): PropertyOption => ({ ...option, isOther: true }));
+  // The order depends on the names that the user sees. Only the page knows all of them.
+  return [...options.slice(0, columnCount), ...sortedByText(others, ({ label }) => label)];
 }
 
 const DATE_SUMMARIES: readonly SummaryKind[] = ["earliest", "latest", "range"];

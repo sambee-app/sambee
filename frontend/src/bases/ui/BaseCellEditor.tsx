@@ -8,6 +8,7 @@ import { folderOfFile, isSameFileName, type LinkValue } from "../links";
 import { normalizeTag, tagKey } from "../notes/tags";
 import { type TagCount, toKnownSpelling } from "../tagSuggestions";
 import { type CellType, type CellValue, cellValuesEqual, listItemText } from "../values";
+import { type Choice, endsFirstPart } from "./choiceOrder";
 import { createTagOptions, TagOptionContent } from "./TagField";
 import { BASE_TABLE } from "./tableConstants";
 import type { CellSuggestions, FindFiles } from "./tableModel";
@@ -69,6 +70,9 @@ function hasChosenSuggestion({ target }: KeyboardEvent): boolean {
   return Boolean(activeId) && document.getElementById(activeId ?? "")?.getAttribute("aria-selected") !== "true";
 }
 
+/** The same line as for the prop `divider` of a menu item. */
+const PART_END_SX = { borderBottom: 1, borderColor: "divider", backgroundClip: "padding-box" } as const;
+
 const suggestionPopupProps = {
   popper: {
     container: viewerFullscreenContainer,
@@ -77,17 +81,26 @@ const suggestionPopupProps = {
   },
 } as const;
 
-interface Suggestion {
+interface Suggestion extends Choice {
   key: string;
   text: string;
   detail?: string;
   value: CellValue;
 }
 
-const filterSuggestions = createFilterOptions<Suggestion>({ limit: BASE_TABLE.MAX_SUGGESTIONS });
-const filterItems = createFilterOptions<string>({ limit: BASE_TABLE.MAX_SUGGESTIONS, stringify: listItemText });
-const filterByText = (suggestions: readonly Suggestion[], inputValue: string): Suggestion[] =>
-  filterSuggestions([...suggestions], { inputValue, getOptionLabel: ({ text }) => text });
+/** Finds the suggestions that contain the entered text. The ones that start with it come first, as for tags. */
+function createSuggestionFilter<Item>(textOf: (item: Item) => string) {
+  const shared = { limit: BASE_TABLE.MAX_SUGGESTIONS, stringify: textOf };
+  const findAtStart = createFilterOptions<Item>({ ...shared, matchFrom: "start" });
+  const findAnywhere = createFilterOptions<Item>(shared);
+  return (items: readonly Item[], inputValue: string): Item[] => {
+    const state = { inputValue, getOptionLabel: textOf };
+    return [...new Set([...findAtStart([...items], state), ...findAnywhere([...items], state)])].slice(0, BASE_TABLE.MAX_SUGGESTIONS);
+  };
+}
+
+const filterSuggestions = createSuggestionFilter<Suggestion>(({ text }) => text);
+const filterItems = createSuggestionFilter<string>(listItemText);
 
 /** Shows below a field why its text is not possible. */
 function FieldMessage({ id, children }: { id: string; children: string }) {
@@ -126,7 +139,8 @@ function SuggestionField({ label, initial, suggest, parse, onTextChange, onKeyDo
   const unchanged = text === initialText;
   const suggestions = suggest(unchanged ? null : text);
   const current = suggestions.find(({ value }) => cellValuesEqual(value, initial));
-  const first = suggestions.slice(0, BASE_TABLE.MAX_SUGGESTIONS);
+  // The list always contains the current value, so that the arrow keys can start there.
+  const shown = suggestions.filter((suggestion, index) => index < BASE_TABLE.MAX_SUGGESTIONS || (unchanged && suggestion === current));
   // The text does not contain everything, for example not the target of a link. Without a change, keep the exact value.
   const commit = (after: AfterEdit) => onCommit(unchanged ? initial : parse(text), after);
   return (
@@ -134,7 +148,7 @@ function SuggestionField({ label, initial, suggest, parse, onTextChange, onKeyDo
       freeSolo
       openOnFocus
       disableClearable
-      options={unchanged && current && !first.includes(current) ? [current, ...first] : first}
+      options={shown}
       filterOptions={(options) => options}
       getOptionLabel={(option) => (typeof option === "string" ? option : option.text)}
       getOptionKey={(option) => (typeof option === "string" ? option : option.key)}
@@ -154,8 +168,8 @@ function SuggestionField({ label, initial, suggest, parse, onTextChange, onKeyDo
       }}
       onKeyDown={(event) => onKeyDown(event, commit, !hasChosenSuggestion(event))}
       slotProps={suggestionPopupProps}
-      renderOption={({ key, ...optionProps }, option, { selected }) => (
-        <li key={key} {...optionProps}>
+      renderOption={({ key, ...optionProps }, option, { selected, index }) => (
+        <Box component="li" key={key} {...optionProps} sx={endsFirstPart(shown, index) ? PART_END_SX : undefined}>
           <Box component="span" sx={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
             {option.text}
             {option.detail && (
@@ -165,7 +179,7 @@ function SuggestionField({ label, initial, suggest, parse, onTextChange, onKeyDo
             )}
           </Box>
           {selected && <CheckIcon fontSize="small" sx={{ ml: 1, flexShrink: 0 }} />}
-        </li>
+        </Box>
       )}
       renderInput={({ slotProps }) => (
         <InputBase
@@ -187,7 +201,7 @@ function TextField({ texts, ...props }: EditorFieldProps & { texts: readonly str
   return (
     <SuggestionField
       {...props}
-      suggest={(text) => (text === null ? suggestions : filterByText(suggestions, text))}
+      suggest={(text) => (text === null ? suggestions : filterSuggestions(suggestions, text))}
       parse={(text) => fromInputText("text", text)}
     />
   );
@@ -238,16 +252,25 @@ function LinkField({ links, findFiles, ...props }: EditorFieldProps & Pick<CellS
   const { used, other } = useMemo(() => {
     const known = new Set(links.map(({ target }) => target));
     const all = createLinkSuggestions([...links, ...found.files.filter(({ target }) => !known.has(target))], initial);
-    return { used: all.slice(0, links.length), other: all.slice(links.length) };
+    return {
+      used: all.slice(0, links.length),
+      other: all.slice(links.length).map((suggestion): Suggestion => ({ ...suggestion, isOther: true })),
+    };
   }, [links, found.files, initial]);
 
   const suggest = (text: string | null): readonly Suggestion[] => {
     if (text === null) return [...used, ...other];
     // The search also finds a part of a path, which is not in the name.
-    const matches = [...filterByText(used, text), ...(isCurrent ? other : filterByText(other, text))];
+    const matches = [...filterSuggestions(used, text), ...(isCurrent ? other : filterSuggestions(other, text))];
     const name = text.trim();
     const isUnknown = name !== "" && isCurrent && !matches.some((match) => isSameFileName(match.text, name));
-    const unknown: Suggestion = { key: "", text: name, detail: t("bases.edit.noNote"), value: { type: "link", text: name, target: null } };
+    const unknown: Suggestion = {
+      key: "",
+      text: name,
+      detail: t("bases.edit.noNote"),
+      value: { type: "link", text: name, target: null },
+      isOther: true,
+    };
     return isUnknown ? [...matches, unknown] : matches;
   };
   const parse = (text: string): CellValue => {
@@ -364,7 +387,7 @@ function ListField({ texts, ...props }: EditorFieldProps & { texts: readonly str
       type="list"
       suggest={(inputValue, items) => {
         const unused = texts.filter((text) => !items.includes(text));
-        return new Map(filterItems(unused, { inputValue, getOptionLabel: listItemText }).map((item) => [item, listItemText(item)]));
+        return new Map(filterItems(unused, inputValue).map((item) => [item, listItemText(item)]));
       }}
       read={(text) => ({ item: text.trim() })}
       keyOf={(item) => item}

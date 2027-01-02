@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BaseGroup } from "../../protocol";
 import type { CellValue } from "../../values";
-import { buildTableItems, columnSuggestions, countFittingChips, firstRowItem, groupPositionFor } from "../tableModel";
+import { buildTableItems, columnSuggestions, countFittingChips, firstRowItem, groupPositionFor, linkSuggestions } from "../tableModel";
 
 const text = (value: string): CellValue => ({ type: "text", value });
 const group = (id: string, count: number): BaseGroup => ({ id, value: text(id), count, summaries: {} });
@@ -50,19 +50,22 @@ describe("chips in a cell", () => {
 });
 
 describe("columns", () => {
-  const rows = [text("Done"), text("Open"), null, text("Open")].map((cell, index) => ({ id: String(index), cells: [cell] }));
-  const status = rows.map((row) => ({ ...row, cells: [null, ...row.cells] }));
+  /** Rows with these values in the second column. */
+  const rowsWith = (...values: CellValue[]) => values.map((value, index) => ({ id: String(index), cells: [null, value] }));
+  const link = (target: string | null): CellValue => ({ type: "link", text: "Alias", target });
 
-  it("suggests the most frequent values first", () => {
-    expect(columnSuggestions(status, 1)).toEqual(["Open", "Done"]);
-    expect(
-      columnSuggestions(
-        [
-          { id: "1", cells: [{ type: "tags", items: ["a", "b"] }] },
-          { id: "2", cells: [{ type: "tags", items: ["b"] }] },
-        ],
-        0
-      )
-    ).toEqual(["b", "a"]);
+  it("suggests each value one time, in the order of a sorted column", () => {
+    const values = ["Week 10", "open", "Öl", "Week 9", "open", "Paid"].map(text);
+    expect(columnSuggestions(rowsWith(...values, null), 1)).toEqual(["Öl", "open", "Paid", "Week 9", "Week 10"]);
+  });
+
+  it("sorts the items of lists by their visible text", () => {
+    const rows = rowsWith({ type: "list", items: ["salt", "[[Basics/Water|Ice]]"] }, { type: "list", items: ["Butter", "salt"] });
+    expect(columnSuggestions(rows, 1)).toEqual(["Butter", "[[Basics/Water|Ice]]", "salt"]);
+  });
+
+  it("sorts linked files by their names, and then by their folders", () => {
+    const rows = rowsWith(link("People/Zoe.md"), link("Team/Anna.md"), link("People/Anna.md"), link("Team/Anna.md"), link(null));
+    expect(linkSuggestions(rows, 1).map(({ target }) => target)).toEqual(["People/Anna.md", "Team/Anna.md", "People/Zoe.md"]);
   });
 });

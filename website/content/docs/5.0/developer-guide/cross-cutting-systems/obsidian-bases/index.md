@@ -144,9 +144,21 @@ The text of the base is the only state. There's no second model that could be di
 1. The controls show the new text immediately. `show-draft` sends it to the worker, and the rows follow.
 1. **Save view** writes the text. **Reset view** shows the text of the file again.
 
-`useViewEdits.ts` gives the controls the view, its columns, and all properties that the user can add. The worker counts the names of the properties, and the most common ones come first.
+`useViewEdits.ts` gives the controls the view, its columns, and all properties that the user can add.
 
 The worker calculates the rows again only if a change needs this. A new sort order, group, summary, or width uses the same rows. Therefore, if you add a setting that doesn't change the rows, add it to `rowSettingsOf` in `baseSession.ts`.
+
+### Order of Lists
+
+`choiceOrder.ts` contains the order of the lists in which the user chooses a value, a file, or a property. It uses the same rules as a sorted column.
+
+| List | First part | Second part, below a line |
+|---|---|---|
+| **Sort**, **Group**, and **Columns** | Columns of the view, in the order of the table | All other properties, from A to Z by the name that the user sees |
+| Links in cells | Files that the column uses, from A to Z | Other files. `suggestFiles` puts the files of the same folder first. |
+| Values in text and list cells | All values of the column, from A to Z | - |
+
+After the user types, the entries that start with the text come first. Tags have [their own order](../markdown-notes-and-note-cache/#tag-suggestions), because the list shows how many notes use them.
 
 ### Small and Large Changes
 
