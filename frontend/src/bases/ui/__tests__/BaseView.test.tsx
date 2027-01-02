@@ -73,6 +73,7 @@ const result = (overrides: Partial<BaseResult> = {}, rows: readonly BaseRow[] | 
   order: Uint32Array.from([0, 1, 2]),
   groups: null,
   summaries: {},
+  widths: {},
   ...overrides,
 });
 
@@ -584,9 +585,8 @@ describe("BaseView", () => {
     ["an abbreviation in a narrow column", "stddev", 80, "Std dev"],
     ["the word for a value in a narrow column with checkboxes", "unchecked", 80, "No"],
   ] as const)("shows %s", (_case, kind, width, label) => {
-    const columns = COLUMNS.map((column) => ({ ...column, width }));
     const { grid } = open({
-      data: { revision: "1", settings: { columns, rowHeight: "short", total: ROWS.length }, rows: ROWS },
+      widths: Object.fromEntries(COLUMNS.map(({ id }) => [id, width])),
       summaries: { "formula.score": { kind, value: { type: "number", value: 6 } } },
     });
     const full = { stddev: "Standard deviation", unchecked: "Not checked" }[kind];

@@ -69,8 +69,7 @@ export default function BaseViewer({
         openProblem={openProblem}
         onClose={onClose}
         onOpenNote={(file) => void openFile(file)}
-        // The text editor shows the file. After a change there, the unsaved changes of the view would not fit anymore.
-        onOpenAsText={() => source.draft.end(() => navigation?.onOpenFile?.({ connectionId, path, viewerId: "text" }))}
+        onOpenAsText={() => navigation?.onOpenFile?.({ connectionId, path, viewerId: "text" })}
         onUpdateCompanion={navigation?.onOpenLocalDrivesSettings}
       />
       <ResponsiveDialogShell

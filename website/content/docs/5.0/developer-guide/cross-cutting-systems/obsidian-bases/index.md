@@ -45,6 +45,7 @@ Obsidian reads the names of properties in different ways, and Sambee does the sa
 | Cell | The first property with this name. Upper and lower case doesn't matter. | `first` |
 | Filter, formula, group, or sort order | The exact name. If it's missing, upper and lower case doesn't matter. | `second` |
 | `file.hasProperty()` | Only the exact name | `true` |
+| Controls of a view | The sort order, the group, and the columns can write the same property in different ways. `viewOrder` gives each property only one ID, so that all controls find it. The file keeps its own text. | One entry |
 | Edit of the cell | All properties with this name. Upper and lower case doesn't matter, and the names stay as they are. | Both change |
 
 A text in the `tags` property is one tag. Thus, `tags: a, b` is an invalid tag: the cell shows it as text, and `file.tags` ignores it.
@@ -54,7 +55,7 @@ A text in the `tags` property is one tag. Thus, `tags: a, b` is an invalid tag: 
 1. The page reads the `.base` file and sends its text to the worker. If the user changed the view, it sends the text with these changes.
 1. The worker finds the scope: the vault, or the folder of the base if there's no vault. It shows stored notes immediately and starts an update.
 1. The table asks for a view with a search text. All other settings, for example the sort order and the columns, are in the text of the base.
-1. The worker sends the rows with a `revision`. If the table already has this revision, a new sort order, group, or search sends only the order of the rows. Two sessions never use the same revision, because the table can still show rows from before a restart of the worker.
+1. The worker sends the rows with a `revision`. If the table already has this revision, a new sort order, group, or search sends only the order of the rows. The widths from the base are a separate part of each answer, so that a new width never sends the rows again. Two sessions never use the same revision, because the table can still show rows from before a restart of the worker.
 
 Keep these rules:
 
@@ -105,7 +106,7 @@ Keep these rules:
 `columnWidths.ts` measures what each column needs, and divides the width of the table. `useColumnWidths.ts` keeps the result, so that new values never move a column.
 
 - A width from the base or the user always wins.
-- If the user changes the width of a column, the base gets only this width. The other columns keep their current widths only in the table, so that they don't move.
+- If the user changes the width of a column, the table already shows it, so the worker gets no request. The base gets only this width. The other columns keep their current widths only in the table, so that they don't move.
 - `measureColumn` ignores outliers, so that a few long texts don't make a column wide. It never cuts numbers, dates, or the values of summaries. `COLUMN_WIDTH_LIMITS_PX` contains the limits for the other types.
 - The label of a summary, such as "Average", never makes a column wider. If it doesn't fit, `BaseTable.tsx` shows the abbreviation from `bases.summaryShort`. Keep the abbreviations in every language as short as the existing ones. They must also fit into a column whose name has only three letters.
 - `shareWidth` shrinks columns only if the table then fits. Otherwise, the table would scroll and also be hard to read.
@@ -145,11 +146,11 @@ The text of the base is the only state. There's no second model that could be di
 
 `useViewEdits.ts` gives the controls the view, its columns, and all properties that the user can add. The worker counts the names of the properties, and the most common ones come first.
 
-The worker calculates the rows again only if a change needs this. A new sort order, group, or summary uses the same rows. Therefore, if you add a setting that changes only the order, add it to `rowSettingsOf` in `baseSession.ts`.
+The worker calculates the rows again only if a change needs this. A new sort order, group, summary, or width uses the same rows. Therefore, if you add a setting that doesn't change the rows, add it to `rowSettingsOf` in `baseSession.ts`.
 
 ### Small and Large Changes
 
-`compareBases` compares the base of the file with the changed one. A change that the user takes back is thus not a change anymore, and **Save view** disappears.
+`compareBases` compares the base of the file with the changed one. A change that the user takes back is thus not a change anymore, and **Save view** disappears. If a question is open at this time, for example because another program wrote the same change, it ends and the step continues.
 
 | Changes | Settings | Before they get lost |
 |---|---|---|
@@ -158,23 +159,30 @@ The worker calculates the rows again only if a change needs this. A new sort ord
 
 `SMALL_SETTINGS` in `baseChanges.ts` contains the small ones. A new setting is large until you add it there.
 
+There's one exception: if the user chose **Save view** and the changes aren't in the file, Sambee asks also about small changes. The save can fail while the user reads a note, and there they don't see its message. Without the question, they would believe that the changes are saved.
+
+A name isn't sufficient to compare the views, because a user can rename one view, or delete it and add another one. `ViewOrigins` contains the position of each view in the file. If you add a `BaseEdit` that adds, moves, or deletes a view, extend `editViewOrigins`.
+
 If the user can't save, for example on a read-only connection, all controls still work. There's no **Save view** and no question.
 
 ### Change the Text of a Base
 
-`editBase` reads the YAML, changes the values, and calls `updateYaml`. This compares the old values with the new ones, and replaces only the lines that are different. Comments, unknown settings, the order of the settings, and the text of all expressions stay as they are.
+`editBase` reads the YAML, changes the values, and calls `updateYaml`. This compares the old values with the new ones, and replaces only the lines that are different. Comments, unknown settings, the order of the settings, the text of all expressions, and a byte order mark stay as they are.
 
 Keep these rules:
 
 - **Never write the complete YAML again.** A YAML library would lose comments and quotes, and change expressions.
 - `editBase` returns `null` if it can't make the change without a change to other lines, for example if the setting uses an anchor. Don't write a result that's almost correct.
 - After `null`, `editShownBase` makes a text that is only for the table. The user can thus still sort such a base. `obstacle` in the state of the draft blocks **Save view**, and the table says why. The same applies to a file that isn't UTF-8.
+- A `#` starts a comment only outside of quotes. Use `commentPositions` from `yamlText.ts` to find comments, and not a search for the character.
 - `editBase` reads its result again before it returns it. Thus, Sambee can't write a base that it can't open.
 - Write the same form as Obsidian. `order`, `sort`, `groupBy`, and `summaries` contain short names, for example `status`. `columnSize` and new names of columns contain `note.status`. If the file already uses the other form, keep it.
 - Identify a view by its position in the file, because two views can have the same name.
 - If the group changes, remove `groupOrder`. It contains the values of the old property.
 
 ### Save a Base
+
+Read a file that Sambee changes in parts with `readExactViewerText`. It requests the bytes, and returns no text if they aren't UTF-8. `readViewerText` is only for the display: the browser removes the byte order mark and replaces invalid bytes, so a save would damage the file.
 
 Nothing locks the file while the user changes the view. `createBaseWriter` gets the edit lock, compares the file with the version that the changes started from, writes, and releases the lock. A save of a cell uses the same lock code. The Text and Markdown editors are different: they hold the lock for the complete time. The comparison is the same for all. See [Changes by Other Programs](../../frontend-architecture/viewer-architecture-and-preview-contracts/#changes-by-other-programs) in the viewer architecture.
 
@@ -194,14 +202,15 @@ There's no recovery draft for a base. A reload removes the unsaved changes, but 
 
 If the viewer saves a note, call `noteIndexClient.noteChanged`. The table then shows the new values on return.
 
-**Open as text** works in the same way: the base is its own return target. When the table returns, `NotesBaseSource` reads the base again, so that it finds a changed text. Before the text opens, the unsaved changes of the view end. Otherwise, the user would have two drafts of the same file.
+**Open as text** works in the same way: the base is its own return target. When the table returns, `NotesBaseSource` reads the base again, so that it finds a changed text. The unsaved changes of the view end as soon as the text opens. Otherwise, the user would have two drafts of the same file.
 
 ### Before the User Leaves
 
 The router permits only one leave guard, but three parts can have unsaved data: the base, its cells, and the note that the base opened. `useKeptBaseGuard` owns the guard as long as a base is in memory:
 
-1. It asks about large changes of the base, but only if the next page doesn't keep the base in memory. Thus, a user who opens a note gets no question, but a user who leaves this note for another folder does.
+1. It asks about large changes of the base, but only if the next page doesn't keep them. Thus, a user who opens a note gets no question, but a user who leaves this note for another folder or opens the text of the base does. `effectOnBase` in `useWorkspaceNavigation.ts` decides this.
 1. Then it asks the guard of the open viewer. For a base, this is `useUnsavedCellsGuard.ts`. It waits for running saves of cells, and asks the user if a save failed. For a note, it's the guard of the editor.
+1. Only now, it ends the changes of the base. The user can stay after each question, and then their changes must still be there.
 
 `KeptBaseQuestion.tsx` shows the question about the base while a note is open. `keptBase.ts` also contains the warning of the browser, because the table isn't on the page at this time.
 
@@ -219,7 +228,7 @@ The router permits only one leave guard, but three parts can have unsaved data: 
 | Saves | `cellSaves.test.ts`, `writeNoteProperty.test.ts`, `notesBaseSource.test.ts` in the same folder |
 | Changes to the text of a base | `editBase.test.ts` and `editProperties.test.ts` |
 | Unsaved changes | `baseDraft.test.ts` for the draft and its questions, and `baseChanges.test.ts` for small and large changes |
-| Save of a base | `baseFile.test.ts` for the lock and conflicts, with an SMB connection and a local drive |
+| Save of a base | `baseFile.test.ts` for the bytes, the lock, and conflicts, with the real requests to an SMB connection and a local drive. `frontend/e2e/base-viewer.spec.ts` tests the bytes in real browsers. |
 | Controls of a view | `BaseViewChanges.test.tsx` in `frontend/src/bases/ui/__tests__/`, with the real engine and together with edits of cells |
 | Table | `frontend/src/bases/ui/__tests__/`, and `frontend/e2e/bases-table.spec.ts` for layout and large tables |
 | Viewer and navigation | `BaseViewer.test.tsx`, `FileBrowser-base-viewer.test.tsx`, and `frontend/e2e/base-viewer.spec.ts` for the complete path to a saved note or base |

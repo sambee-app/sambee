@@ -175,15 +175,16 @@ describe("BaseSession", () => {
       "formula.left": { kind: "custom", name: "double", value: number(740) },
     });
     expect(result.data?.settings).toMatchObject({ rowHeight: "extra-tall", total: 4 });
-    expect(result.data?.settings.columns.map(({ id, label, type, width }) => [id, label, type, width])).toEqual([
-      ["file.name", "", "link", undefined],
-      ["note.status", "status", "text", 150],
-      ["note.budget", "Budget (EUR)", "number", undefined],
-      ["formula.left", "left", "number", undefined],
-      ["note.owner", "owner", "link", undefined],
-      ["note.tags", "tags", "tags", undefined],
-      ["file.size", "", "number", undefined],
+    expect(result.data?.settings.columns.map(({ id, label, type }) => [id, label, type])).toEqual([
+      ["file.name", "", "link"],
+      ["note.status", "status", "text"],
+      ["note.budget", "Budget (EUR)", "number"],
+      ["formula.left", "left", "number"],
+      ["note.owner", "owner", "link"],
+      ["note.tags", "tags", "tags"],
+      ["file.size", "", "number"],
     ]);
+    expect(result.widths).toEqual({ "note.status": 150 });
     expect(row(result, "Alpha")?.cells).toEqual([
       { type: "link", text: "Alpha", target: "Vault/Projects/Alpha.md" },
       text("Open"),
@@ -238,6 +239,21 @@ describe("BaseSession", () => {
       { text: "plan.pdf" },
       { text: "Delta" },
     ]);
+  });
+
+  it("sends only the order and the widths for an unsaved width, and calculates no row again", () => {
+    open();
+    const { data } = query("Active");
+    sent = [];
+    show(BASE.replace("note.status: 150", "note.status: 90\n      budget: 200\n      tags: wide"));
+    const resized = query("Active", {}, data?.revision);
+    expect(resized.data).toBeUndefined();
+    expect(resized.widths).toEqual({ "note.status": 90, "note.budget": 200 });
+    // The filter and the formula column would run before new rows.
+    const expressions = messages("evaluating").map(({ expression }) => expression);
+    expect(expressions).not.toContain('status != "Done"');
+    show(BASE);
+    expect(query("Active", {}, data?.revision)).toMatchObject({ widths: { "note.status": 150 } });
   });
 
   it("does not send results for an unsaved base by itself, because the table asks for them", () => {

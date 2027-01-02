@@ -133,7 +133,7 @@ export function WorkspaceViewer({
       : info;
   const needsBase = info?.viewerId === "base" || info?.origin?.base !== undefined;
   useEffect(() => (needsBase ? releaseBase : undefined), [needsBase]);
-  const onViewerGuardChange = useKeptBaseGuard({ isNeeded: needsBase, keepsBase: workspace.keepsBase, onGuardChange });
+  const onViewerGuardChange = useKeptBaseGuard({ isNeeded: needsBase, effectOnBase: workspace.effectOnBase, onGuardChange });
   // The base asks the question itself while it is visible.
   const baseOfNote = needsBase && info?.viewerId !== "base" ? keptBase() : null;
   const connectionId = info?.connectionId ?? pane.connectionId;

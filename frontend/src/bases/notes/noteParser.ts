@@ -2,6 +2,7 @@ import type { Nodes, Root, Text } from "mdast";
 import { unified } from "unified";
 import { visit } from "unist-util-visit";
 import { remarkMarkdownSyntax } from "../../utils/remarkMarkdownSyntax";
+import { splitByteOrderMark } from "../yamlText";
 import { type NoteProperties, noteTags, readProperties } from "./properties";
 import { findTagsInText, tagKey } from "./tags";
 import { parseWholeWikiLink, type WikiLink, wikiLinksOfNode } from "./wikiLinks";
@@ -27,7 +28,6 @@ export interface ParsedNote {
 }
 
 const markdown = unified().use(remarkMarkdownSyntax).freeze();
-const BYTE_ORDER_MARK = "\uFEFF";
 const ADDRESS_WITH_PROTOCOL = /^([a-z][a-z\d+.-]*:|\/\/|#)/i;
 const LINK_NODES = new Set(["link", "linkReference"]);
 
@@ -65,7 +65,7 @@ function isEscapedTag(node: Text, source: string, tag: string): boolean {
 }
 
 export function parseNote(text: string): ParsedNote {
-  const source = text.startsWith(BYTE_ORDER_MARK) ? text.slice(1) : text;
+  const [, source] = splitByteOrderMark(text);
   const properties = readProperties(source);
   const tags = new Map<string, string>();
   const links: NoteLink[] = [];

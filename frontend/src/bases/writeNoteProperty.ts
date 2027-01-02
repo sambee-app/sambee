@@ -7,11 +7,10 @@ import { EditLockError, withEditLock } from "./editLock";
 import { type PropertySource, readPropertySource, restoreProperty, setProperty } from "./notes/editProperties";
 import { findProperty, readProperties } from "./notes/properties";
 import type { CellSaveProblem } from "./protocol";
-import { applyTextChange } from "./yamlText";
+import { applyTextChange, splitByteOrderMark } from "./yamlText";
 
 const LOG_COMPONENT = "bases";
 const MARKDOWN_MIME_TYPE = "text/markdown;charset=utf-8";
-const BYTE_ORDER_MARK = "\uFEFF";
 /** Another program can change the note before each attempt. */
 const MAX_WRITE_ATTEMPTS = 3;
 
@@ -59,8 +58,7 @@ export function createPropertyWriter(connectionId: string, registry: ContentProv
     for (let attempt = 1; ; attempt += 1) {
       const { text, revision } = await readExactViewerText(connectionId, path, {}, registry);
       if (text === null) return failed({ kind: "layout" });
-      const mark = text.startsWith(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK : "";
-      const source = text.slice(mark.length);
+      const [mark, source] = splitByteOrderMark(text);
       const properties = readProperties(source);
       if (properties.status === "invalid") return failed({ kind: "layout" });
       const current = findProperty(properties, name);

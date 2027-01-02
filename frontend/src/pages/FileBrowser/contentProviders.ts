@@ -56,7 +56,8 @@ export interface PdfScreenProfile {
 
 export type ContentReadRequest =
   | { kind: "raw" }
-  | { kind: "text" }
+  /** `exact`: the bytes of the file. Without it, the browser replaces each part that is not UTF-8. */
+  | { kind: "text"; exact?: boolean }
   | { kind: "image"; viewportWidth?: number; viewportHeight?: number; noResizing?: boolean }
   | { kind: "pdf"; variant?: "normalized"; screenProfile?: PdfScreenProfile };
 
@@ -447,12 +448,19 @@ export async function readViewerContent(
 type ViewerTextOptions = { signal?: AbortSignal; virtualSource?: VirtualItemHandle };
 
 /** `revision` is the version of the file that the text belongs to. It is `null` in archives and with an older Companion. */
-async function readViewerTextBlob(connectionId: string, path: string, options: ViewerTextOptions, registry: ContentProviderRegistry) {
+async function readViewerTextBlob(
+  connectionId: string,
+  path: string,
+  exact: boolean,
+  options: ViewerTextOptions,
+  registry: ContentProviderRegistry
+) {
   let revision: FileRevision | null = null;
   const onRevision = (value: FileRevision) => {
     revision = value;
   };
-  const blob = await readViewerContent(connectionId, path, { kind: "text" }, { ...options, onRevision }, registry);
+  const request: ContentReadRequest = { kind: "text", ...(exact && { exact }) };
+  const blob = await readViewerContent(connectionId, path, request, { ...options, onRevision }, registry);
   return { blob, revision: revision as FileRevision | null };
 }
 
@@ -463,7 +471,7 @@ export async function readViewerText(
   options: ViewerTextOptions,
   registry: ContentProviderRegistry
 ): Promise<{ text: string; revision: FileRevision | null }> {
-  const { blob, revision } = await readViewerTextBlob(connectionId, path, options, registry);
+  const { blob, revision } = await readViewerTextBlob(connectionId, path, false, options, registry);
   return { text: await blob.text(), revision };
 }
 
@@ -482,7 +490,7 @@ export async function readExactViewerText(
   options: ViewerTextOptions,
   registry: ContentProviderRegistry
 ): Promise<ExactViewerText> {
-  const { blob, revision } = await readViewerTextBlob(connectionId, path, options, registry);
+  const { blob, revision } = await readViewerTextBlob(connectionId, path, true, options, registry);
   const bytes = await blob.arrayBuffer();
   try {
     const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);

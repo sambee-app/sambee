@@ -139,6 +139,13 @@ describe("editBase", () => {
       change({ type: "sort", view: 0, sort: [] }, `    sort:\n${sort}`, "");
     });
 
+    it("keeps the spelling of a property in the file", () => {
+      const source =
+        "views:\n  - type: table\n    name: T\n    order: [Status]\n    sort:\n      - property: status\n        direction: ASC\n";
+      const edit: BaseEdit = { type: "sort", view: 0, sort: [{ columnId: "note.Status", descending: true }] };
+      expect(editBase(source, edit)).toBe(source.replace("ASC", "DESC"));
+    });
+
     it("groups by a property", () => {
       change(
         { type: "group", view: 0, group: { columnId: "note.status", descending: false } },
@@ -242,6 +249,44 @@ describe("editBase", () => {
     ["maps on one line", 'views: [{type: table, name: "T"}]', 'views: [{ type: table, name: "T", order: [file.name, a] }]'],
   ])("keeps %s", (_name, source, expected) => {
     expect(editBase(source, { type: "show-column", view: 0, columnId: "note.a" })).toBe(expected);
+  });
+
+  it("keeps a byte order mark before a new or a removed first setting", () => {
+    const rename = (name: string): BaseEdit => ({ type: "rename-column", columnId: "note.a", name });
+    const views = "views:\n  - type: table\n    name: T\n";
+    const renamed = `properties:\n  note.a:\n    displayName: A\n${views}`;
+    expect(editBase(`\uFEFF${views}`, rename("A"))).toBe(`\uFEFF${renamed}`);
+    expect(editBase(`\uFEFF${renamed}`, rename(""))).toBe(`\uFEFF${views}`);
+    expect(editBase("\uFEFF", { type: "add-view", name: "A" })).toMatch(/^\uFEFFviews:\n/);
+  });
+
+  it.each<[string, string, BaseEdit, string | null]>([
+    [
+      "a list with a # in a text",
+      'views:\n  - type: table\n    name: T\n    order: [file.name, "my #tag"]\n',
+      { type: "show-column", view: 0, columnId: "note.b" },
+      'views:\n  - type: table\n    name: T\n    order: [file.name, "my #tag", b]\n',
+    ],
+    [
+      "maps with a # in a name",
+      "views: [{ type: table, name: 'Recipe #1' }]\n",
+      { type: "show-column", view: 0, columnId: "note.b" },
+      "views: [{ type: table, name: 'Recipe #1', order: [file.name, b] }]\n",
+    ],
+    [
+      "a list with a comment",
+      "views:\n  - type: table\n    name: T\n    order: [file.name, # The name\n      a]\n",
+      { type: "show-column", view: 0, columnId: "note.b" },
+      null,
+    ],
+    [
+      "maps with a comment",
+      "views: [{ type: table, name: A }, # The first one\n  { type: table, name: B }]\n",
+      { type: "add-view", name: "C" },
+      null,
+    ],
+  ])("changes brackets only if no comment gets lost: %s", (_name, source, edit, expected) => {
+    expect(editBase(source, edit)).toBe(expected);
   });
 
   it("refuses a change that would also change another part of the file", () => {

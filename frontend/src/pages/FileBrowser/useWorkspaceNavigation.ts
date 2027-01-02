@@ -1,6 +1,7 @@
 import { startTransition, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { type createBrowserRouter, type Location, NavigationType, useLocation, useNavigate, useNavigationType } from "react-router-dom";
+import type { BaseStepEffect } from "../../bases/keptBase";
 import type { MobileSettingsView } from "../../components/Settings/settingsNavigation";
 import type { LinkedFile, NextEntry } from "../../hooks/useRoutedViewerEditing";
 import type { BrowserContentServices } from "../../services/browserContentServices";
@@ -437,17 +438,19 @@ export function useWorkspaceNavigation({
     });
   };
 
-  /** True if the user can return from the next entry to this base, or if the next entry is the base. */
-  const keepsBase = (base: FileLocation, next: NextEntry): boolean => {
+  /** The base stays in memory if the user can return to it from the next entry, or if the next entry is the base. */
+  const effectOnBase = (base: FileLocation, next: NextEntry): BaseStepEffect => {
     const nextViewer = parseBrowseLocation(next.location).viewer;
-    if (!nextViewer) return false;
-    const shown = nextViewer.viewerId === "base" ? resolveBrowseRouteTarget(nextViewer.file, connections) : originOfNext(next)?.base;
-    return isSameFile(shown, base);
+    if (!nextViewer) return "releases-base";
+    const file = resolveBrowseRouteTarget(nextViewer.file, connections);
+    const isTable = nextViewer.viewerId === "base";
+    if (!isSameFile(isTable ? file : originOfNext(next)?.base, base)) return "releases-base";
+    return !isTable && isSameFile(file, base) ? "ends-changes" : "none";
   };
 
   return {
     navigateRoute,
-    keepsBase,
+    effectOnBase,
     openViewer,
     closeViewer,
     closeFailedViewer: () => {

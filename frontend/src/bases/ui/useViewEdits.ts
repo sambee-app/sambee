@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { logger } from "../../services/logger";
 import type { BaseDraftState } from "../baseDraft";
-import { type NamedView, namedViews, toSortKeys, viewColumnIds } from "../baseProperties";
+import { type NamedView, namedViews, viewColumnIds, viewOrder } from "../baseProperties";
 import { findViewIndex } from "../editBase";
 import type { Base, BaseView } from "../engine/query/base";
 import type { BaseColumn, BaseDataSource, SortKey } from "../protocol";
@@ -71,8 +71,7 @@ export function useViewEdits({ source, draft, viewId, shown, notesVersion }: Vie
     index,
     views: namedViews(base),
     columns: viewColumnIds(view).map((id) => propertyColumn(t, base, id, types.current)),
-    sort: toSortKeys(view.sort),
-    group: toSortKeys(view.groupBy && [view.groupBy])[0] ?? null,
+    ...viewOrder(view),
     isLocked: draft.isSaving,
     options: (first) => propertyOptions(t, base, { first, noteNames, types: types.current }),
   };

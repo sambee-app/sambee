@@ -78,6 +78,8 @@ class FakeServer {
     ["Alpha.md", ALPHA],
     ["Beta.md", BETA],
   ]);
+  /** The file itself, if another program wrote it in another encoding. The note index still has the text in `files`. */
+  readonly bytes = new Map<string, Buffer>();
   readonly revisions = new Map<string, number>();
   readonly noteReads: string[] = [];
   readonly uploads: string[] = [];
@@ -181,7 +183,7 @@ class FakeServer {
         return route.fulfill({
           contentType: "text/plain; charset=utf-8",
           headers: { [FILE_REVISION_HEADER]: String(this.revision(path)) },
-          body: this.files.get(path) ?? "",
+          body: this.bytes.get(path) ?? this.files.get(path) ?? "",
         });
       case `POST ${browse}/lock`:
         if (this.locked.has(path)) return route.fulfill({ status: 409, json: { detail: "Another person edits this file." } });
@@ -207,8 +209,7 @@ class FakeServer {
   }
 }
 
-async function startBase(page: Page, text = BASE_TEXT): Promise<FakeServer> {
-  const server = new FakeServer();
+async function startBase(page: Page, text = BASE_TEXT, server = new FakeServer()): Promise<FakeServer> {
   server.files.set(BASE, text);
   await server.start(page);
   await page.goto(FILE_LIST);
@@ -219,8 +220,8 @@ async function startBase(page: Page, text = BASE_TEXT): Promise<FakeServer> {
 }
 
 /** Opens the base and waits until Sambee read all notes. */
-async function openBase(page: Page, text?: string): Promise<FakeServer> {
-  const server = await startBase(page, text);
+async function openBase(page: Page, text?: string, files?: FakeServer): Promise<FakeServer> {
+  const server = await startBase(page, text, files);
   server.canRead.resolve();
   await expect(cell(page, "Beta", STATUS)).toHaveText("Done");
   return server;
@@ -611,6 +612,46 @@ async function boxOf(page: Page, name: string) {
   return { ...box, right: box.x + box.width, middle: { x: box.x + box.width / 2, y: box.y + box.height / 2 } };
 }
 
+/** Writes another value into the cell Status of the note Alpha. */
+async function payAlpha(page: Page): Promise<void> {
+  await cell(page, "Alpha", STATUS).click();
+  await page.keyboard.press("F2");
+  await page.getByLabel("Edit status", { exact: true }).fill("Paid");
+  await page.keyboard.press("Enter");
+}
+
+// Browsers remove the byte order mark from a text response, and replace each byte that is not UTF-8.
+test.describe("The bytes of a file", () => {
+  test.use({ viewport: DESKTOP });
+
+  test("keep their byte order mark after a change", async ({ page }) => {
+    const mark = "\uFEFF";
+    const server = new FakeServer();
+    server.files.set("Alpha.md", mark + ALPHA);
+    await openBase(page, mark + TEAM_TEXT, server);
+    await sumBudget(page);
+    await page.keyboard.press("Control+s");
+    await expect.poll(() => server.files.get(BASE)).toBe(mark + withSum(TEAM_TEXT));
+    await payAlpha(page);
+    await expect.poll(() => server.files.get("Alpha.md")).toBe(mark + ALPHA.replace("status: Open", "status: Paid"));
+    expect(server.uploads).toEqual([BASE, "Alpha.md"]);
+  });
+
+  test("stay the same if they are not UTF-8", async ({ page }) => {
+    const text = `# Für alle\n${TEAM_TEXT}`;
+    const server = new FakeServer();
+    server.bytes.set(BASE, Buffer.from(text, "latin1"));
+    server.bytes.set("Alpha.md", Buffer.from(`${ALPHA}Grüße\n`, "latin1"));
+    await openBase(page, text, server);
+    await hideBudget(page);
+    await page.keyboard.press("Control+s");
+    await expect(page.getByText("because this base does not use the encoding UTF-8")).toBeVisible();
+    await payAlpha(page);
+    await expect(page.getByText("Sambee cannot change the properties of Alpha safely.")).toBeVisible();
+    expect(server.uploads).toEqual([]);
+  });
+});
+
 test.describe("Changes of a view", () => {
   test.use({ viewport: DESKTOP });
 
@@ -666,10 +707,7 @@ test.describe("Changes of a view", () => {
     const question = page.getByRole("dialog", { name: "Unsaved changes" });
     const file = page.getByRole("button", { name: `File: ${BASE}`, exact: true });
     await sumBudget(page);
-    await cell(page, "Alpha", STATUS).click();
-    await page.keyboard.press("F2");
-    await page.getByLabel("Edit status", { exact: true }).fill("Paid");
-    await page.keyboard.press("Enter");
+    await payAlpha(page);
     await expect.poll(() => server.uploads).toEqual(["Alpha.md"]);
 
     await row(page, "Alpha").getByText("Alpha", { exact: true }).click();

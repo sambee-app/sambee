@@ -1,6 +1,6 @@
 import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { BaseColumn, BaseRow } from "../protocol";
+import type { BaseColumn, BaseRow, ColumnWidths } from "../protocol";
 import type { CellFormatter } from "../values";
 import { cellText } from "./baseText";
 import {
@@ -17,9 +17,6 @@ import {
 import { BASE_TABLE } from "./tableConstants";
 import type { LoadedView } from "./useBaseData";
 
-/** Widths by column ID. */
-type Widths = Readonly<Record<string, number>>;
-
 /** What the columns need, by column ID. */
 interface MeasuredNeeds {
   viewId: string;
@@ -31,10 +28,10 @@ interface MeasuredNeeds {
 export interface ColumnWidthMemory {
   measured: MeasuredNeeds;
   /** Widths that the user changed. */
-  user: Widths;
+  user: ColumnWidths;
 }
 
-const NO_WIDTHS: Widths = {};
+const NO_WIDTHS: ColumnWidths = {};
 const NOT_MEASURED: MeasuredNeeds = { viewId: "", needs: {}, early: false };
 
 interface ColumnWidthOptions {
@@ -81,15 +78,16 @@ export function useColumnWidths(options: ColumnWidthOptions) {
     return result;
   }, [view, columns, format, measure, t]);
 
+  const saved = view?.result.widths ?? NO_WIDTHS;
   const widths = useMemo(() => {
     const nameLimit = isPhone && tableWidth > 0 ? Math.floor(tableWidth * BASE_TABLE.NAME_MAX_SHARE_COMPACT) : Number.POSITIVE_INFINITY;
     const limited = columns.map((column, index) => {
-      const chosen = user[column.id] ?? column.width;
+      const chosen = user[column.id] ?? saved[column.id];
       const need = chosen === undefined ? (needs[index] ?? fixedWidth(BASE_TABLE.MIN_COLUMN_WIDTH_PX)) : fixedWidth(chosen);
       return index === 0 ? limitNeed(need, nameLimit) : need;
     });
     return shareWidth(limited, tableWidth);
-  }, [columns, needs, user, isPhone, tableWidth]);
+  }, [columns, needs, user, saved, isPhone, tableWidth]);
 
   // All other columns keep their widths from now on. Otherwise, they would move while the user drags one edge.
   const resize = (columnId: string, width: number) => {

@@ -1,4 +1,5 @@
 import { propertyLabel, viewColumnIds, viewIds } from "./baseProperties";
+import type { BaseEdit } from "./editBase";
 import type { Base, BaseView } from "./engine/query/base";
 import { sameValue } from "./yamlText";
 
@@ -9,7 +10,14 @@ export interface BaseChanges {
   hasDeletedViews: boolean;
   /** Sambee asks before these changes get lost. */
   areLarge: boolean;
+  origins: ViewOrigins;
 }
+
+/**
+ * The position of each view in the saved base, or `null` for a new view. A name is not sufficient to find the saved view,
+ * because the user can rename one view, and delete another one.
+ */
+export type ViewOrigins = readonly (number | null)[];
 
 /** Users change these settings often and only for a moment. A question after each quick sort would be annoying. */
 const SMALL_SETTINGS: ReadonlySet<string> = new Set(["sort", "groupBy", "groupOrder", "order", "columnSize"]);
@@ -25,25 +33,54 @@ const withoutSmallSettings = (base: Base): unknown => ({
 const appearanceOf = (base: Base, view: BaseView | undefined): unknown =>
   view && [view, viewColumnIds(view).map((id) => propertyLabel(base, id))];
 
+/** Finds the views by their names, because nothing else is known about the changes between the two bases. */
+export function findViewOrigins(saved: Base | null, changed: Base): ViewOrigins {
+  const savedIds = saved ? viewIds(viewsOf(saved)) : [];
+  return viewIds(viewsOf(changed)).map((id) => (savedIds.includes(id) ? savedIds.indexOf(id) : null));
+}
+
+/** The origins after one more change. */
+export function editViewOrigins(origins: ViewOrigins, edit: BaseEdit): ViewOrigins {
+  switch (edit.type) {
+    case "add-view":
+      return [...origins, null];
+    case "duplicate-view":
+      return origins.toSpliced(edit.view + 1, 0, null);
+    case "move-view":
+      return origins.toSpliced(edit.view, 1).toSpliced(edit.to, 0, origins[edit.view] ?? null);
+    case "delete-view":
+      return origins.toSpliced(edit.view, 1);
+    default:
+      return origins;
+  }
+}
+
 /** Returns `null` if there is no difference. `saved` is `null` if the file has an error, so the complete base is new. */
-export function compareBases(saved: Base | null, changed: Base): BaseChanges | null {
-  const ids = viewIds(viewsOf(changed));
-  if (saved === null) return { views: new Set(ids), hasDeletedViews: false, areLarge: true };
+export function compareBases(saved: Base | null, changed: Base, origins = findViewOrigins(saved, changed)): BaseChanges | null {
+  const views = viewsOf(changed);
+  const ids = viewIds(views);
+  if (saved === null) return { views: new Set(ids), hasDeletedViews: false, areLarge: true, origins };
   if (sameValue(saved, changed)) return null;
-  const savedIds = viewIds(viewsOf(saved));
+  const savedViews = viewsOf(saved);
   // A new or a deleted view must not count as a new position of the other views.
-  const savedOrder = savedIds.filter((id) => ids.includes(id));
-  const order = ids.filter((id) => savedIds.includes(id));
-  const isSame = (id: string, index: number): boolean =>
-    savedOrder.indexOf(id) === order.indexOf(id) &&
-    sameValue(appearanceOf(saved, viewsOf(saved)[savedIds.indexOf(id)]), appearanceOf(changed, viewsOf(changed)[index]));
+  const order = origins.filter((origin) => origin !== null);
+  const savedOrder = order.toSorted((left, right) => left - right);
+  const isSame = (index: number): boolean => {
+    const origin = origins[index] ?? null;
+    return (
+      origin !== null &&
+      savedOrder[order.indexOf(origin)] === origin &&
+      sameValue(appearanceOf(saved, savedViews[origin]), appearanceOf(changed, views[index]))
+    );
+  };
   return {
-    views: new Set(ids.filter((id, index) => !isSame(id, index))),
-    hasDeletedViews: ids.length < savedIds.length,
+    views: new Set(ids.filter((_id, index) => !isSame(index))),
+    hasDeletedViews: order.length < savedViews.length,
     areLarge: !sameValue(withoutSmallSettings(saved), withoutSmallSettings(changed)),
+    origins,
   };
 }
 
 /** True if a view other than the one on the screen also has changes. */
-export const changesOtherViews = ({ views, hasDeletedViews }: BaseChanges, viewId: string): boolean =>
+export const changesOtherViews = ({ views, hasDeletedViews }: Pick<BaseChanges, "views" | "hasDeletedViews">, viewId: string): boolean =>
   hasDeletedViews || [...views].some((id) => id !== viewId);

@@ -1,5 +1,5 @@
 import { type RefObject, useCallback, useEffect, useEffectEvent, useRef } from "react";
-import type { NextEntry, ViewerLeaveGuard } from "../hooks/useRoutedViewerEditing";
+import type { BlockedTransition, NextEntry, ViewerLeaveGuard } from "../hooks/useRoutedViewerEditing";
 import type { NoteLocation } from "./noteIndexProtocol";
 import type { NotesBaseSource } from "./notesBaseSource";
 import type { BaseViewMemory } from "./ui/BaseView";
@@ -41,39 +41,64 @@ export function releaseBase(): void {
 /** The base in memory, for the question about its unsaved changes. */
 export const keptBase = (): KeptBase | null => kept;
 
+/** What a step to another history entry does to the base in memory. */
+export type BaseStepEffect =
+  | "none"
+  /**
+   * The step opens the text of the base. The table returns later, but without the unsaved changes of the view. After a
+   * change of the text, they would not fit anymore.
+   */
+  | "ends-changes"
+  | "releases-base";
+
 interface KeptBaseGuardOptions {
   /** The user sees the base, or can return to it. */
   isNeeded: boolean;
-  /** True if the base stays in memory after this step. */
-  keepsBase: (base: NoteLocation, next: NextEntry) => boolean;
+  effectOnBase: (base: NoteLocation, next: NextEntry) => BaseStepEffect;
   onGuardChange: (guard: ViewerLeaveGuard | null) => void;
 }
 
 /**
- * Asks before the base and its unsaved changes leave the memory. This can also occur in a note that the base opened.
+ * Asks before the unsaved changes of the base get lost. This can also occur in a note that the base opened.
  *
  * There can be only one guard. So the guard of the open viewer goes to the returned function, and this one asks it last.
+ * The user can still stay there. Therefore, the changes end only after all questions.
  */
-export function useKeptBaseGuard({ isNeeded, keepsBase, onGuardChange }: KeptBaseGuardOptions): KeptBaseGuardOptions["onGuardChange"] {
+export function useKeptBaseGuard({ isNeeded, effectOnBase, onGuardChange }: KeptBaseGuardOptions): KeptBaseGuardOptions["onGuardChange"] {
   const viewerGuard = useRef<ViewerLeaveGuard | null>(null);
   const setViewerGuard = useCallback((guard: ViewerLeaveGuard | null) => {
     viewerGuard.current = guard;
   }, []);
-  const staysInMemory = useEffectEvent(keepsBase);
+  const getEffect = useEffectEvent(effectOnBase);
   useEffect(() => {
     if (!isNeeded) return;
-    const mustAsk = (next?: NextEntry): boolean => {
-      if (!kept?.source.draft.mustAsk) return false;
-      return !next || !staysInMemory(kept.location, next);
+    const effectOf = (next?: NextEntry): BaseStepEffect => {
+      if (!kept) return "none";
+      return next ? getEffect(kept.location, next) : "releases-base";
+    };
+    const shouldHandleDraft = (next?: NextEntry): boolean => {
+      const effect = effectOf(next);
+      if (!kept || effect === "none") return false;
+      const { draft } = kept.source;
+      // Small changes need no question, but this guard must end them.
+      return draft.mustAsk || (effect === "ends-changes" && draft.getState().changes !== null);
     };
     onGuardChange({
-      shouldBlock: (next) => mustAsk(next) || Boolean(viewerGuard.current?.shouldBlock(next)),
-      requestLeave: (transition, next) => {
-        const leaveViewer = () => {
-          if (viewerGuard.current?.shouldBlock(next)) viewerGuard.current.requestLeave(transition, next);
-          else transition.proceed();
+      shouldBlock: (next) => shouldHandleDraft(next) || Boolean(viewerGuard.current?.shouldBlock(next)),
+      requestLeave: ({ proceed, reset }, next) => {
+        const draft = kept && effectOf(next) !== "none" ? kept.source.draft : null;
+        const leave: BlockedTransition = {
+          proceed: () => {
+            draft?.reset();
+            proceed();
+          },
+          reset,
         };
-        if (kept && mustAsk(next)) void kept.source.draft.ask({ proceed: leaveViewer, reset: transition.reset });
+        const leaveViewer = () => {
+          if (viewerGuard.current?.shouldBlock(next)) viewerGuard.current.requestLeave(leave, next);
+          else leave.proceed();
+        };
+        if (draft) void draft.ask({ proceed: leaveViewer, reset });
         else leaveViewer();
       },
     });

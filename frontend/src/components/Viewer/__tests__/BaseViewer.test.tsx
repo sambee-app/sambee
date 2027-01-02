@@ -18,7 +18,7 @@ const { sources, FakeSource } = vi.hoisted(() => {
     saves = Promise.resolve();
     discardFailedEdits = vi.fn();
     dispose = vi.fn();
-    draft = { mustAsk: false, end: vi.fn((then: () => void) => then()) };
+    draft = { mustAsk: false };
     constructor() {
       created.push(this);
     }
@@ -105,11 +105,7 @@ it("opens notes and other files, and explains if there is no viewer", async () =
   expect(await screen.findByText(/tool\.exe/)).toBeInTheDocument();
   expect(navigation.onOpenFile).toHaveBeenCalledTimes(1);
 
-  const [source] = sources;
-  source?.draft.end.mockImplementationOnce(() => {});
-  await user.click(screen.getByRole("button", { name: "Text" }));
-  // The user decided to stay, because they have unsaved changes of the view.
-  expect(navigation.onOpenFile).toHaveBeenCalledTimes(1);
+  // The guard of the base ends the unsaved changes of the view, because the user can still stay here.
   await user.click(screen.getByRole("button", { name: "Text" }));
   expect(navigation.onOpenFile).toHaveBeenLastCalledWith({ connectionId: "smb-1", path: "Vault/Projects.base", viewerId: "text" });
   await user.click(screen.getByRole("button", { name: "Companion" }));

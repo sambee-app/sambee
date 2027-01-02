@@ -1,4 +1,4 @@
-import { fullPropertyId, NAME_COLUMN_ID, propertySettingsKey, viewIds } from "./baseProperties";
+import { fullPropertyId, isSameProperty, NAME_COLUMN_ID, propertySettingsKey, viewIds } from "./baseProperties";
 import { BaseFileError, parseBase, shortId } from "./engine/format/file";
 import { readYaml, YamlSyntaxError } from "./engine/format/yaml";
 import type { Base } from "./engine/query/base";
@@ -80,10 +80,12 @@ function moveColumn(order: readonly unknown[], columnId: string, before: string 
   return others.toSpliced(position < 0 ? others.length : position, 0, order.find(isColumn(columnId)));
 }
 
-/** Keeps the original entry of each property, for example with a setting that Sambee does not know. */
+/** Keeps the original entry of each property, for example with its spelling or with a setting that Sambee does not know. */
 function toRawSort(known: readonly unknown[], sort: readonly SortKey[]): readonly Raw[] {
   return sort.map(({ columnId, descending }) => {
-    const entry = known.filter(isRaw).find(({ property }) => isColumn(columnId)(property));
+    const entry = known
+      .filter(isRaw)
+      .find(({ property }) => typeof property === "string" && isSameProperty(fullPropertyId(property), columnId));
     return { ...(entry ?? { property: shortId(columnId) }), direction: descending ? "DESC" : "ASC" };
   });
 }

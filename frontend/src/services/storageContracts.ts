@@ -69,7 +69,8 @@ export interface StorageBackendCapabilities {
 
 export type StorageReadRequest =
   | { kind: "raw" }
-  | { kind: "text" }
+  /** `exact`: the bytes of the file. Without it, the browser replaces each part that is not UTF-8. */
+  | { kind: "text"; exact?: boolean }
   | { kind: "image"; viewportWidth?: number; viewportHeight?: number; noResizing?: boolean }
   | { kind: "pdf"; variant?: "normalized"; screenProfile?: StoragePdfScreenProfile };
 

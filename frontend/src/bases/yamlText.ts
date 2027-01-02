@@ -1,4 +1,4 @@
-import { isCollection, isNode, isPair, isScalar, type Pair, stringify } from "yaml";
+import { isCollection, isNode, isPair, isScalar, type Pair, Parser, stringify } from "yaml";
 
 /**
  * Positions and changes in the text of YAML. A change of single lines keeps comments, quotes, and the order of the rest. To
@@ -20,6 +20,14 @@ export const sameValue = (left: unknown, right: unknown): boolean => JSON.string
 
 export const applyTextChange = (source: string, { from, to, insert }: TextChange): string =>
   source.slice(0, from) + insert + source.slice(to);
+
+const BYTE_ORDER_MARK = "\uFEFF";
+
+/** The byte order mark is not a part of the first line. Without this, it would count as its indent. */
+export function splitByteOrderMark(text: string): [mark: string, rest: string] {
+  const mark = text.startsWith(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK : "";
+  return [mark, text.slice(mark.length)];
+}
 
 /** The text of a value, without a line break at its end. */
 export const toYaml = (value: unknown): string => stringify(value, YAML_OPTIONS).trimEnd();
@@ -66,6 +74,18 @@ export function valueRange(yaml: string, value: unknown): { from: number; to: nu
   if (end === null) return null;
   // A comment behind the last item of a list belongs to this item.
   return { from: value.range[0], to: isCollection(value) && !value.flow ? endOfLine(yaml, end) : end };
+}
+
+/** The positions of all comments. A `#` in a quoted text is not a comment, so only the parser can find them. */
+export function commentPositions(yaml: string): number[] {
+  const positions: number[] = [];
+  const collect = (token: unknown): void => {
+    if (typeof token !== "object" || token === null) return;
+    if ("type" in token && token.type === "comment" && "offset" in token) positions.push(Number(token.offset));
+    for (const part of Object.values(token)) collect(part);
+  };
+  for (const token of new Parser().parse(yaml)) collect(token);
+  return positions;
 }
 
 /** One change for several parts of the text. `changes` are in the order of the text. */

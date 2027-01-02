@@ -1,12 +1,12 @@
 import {
   fullPropertyId,
   namedViews,
-  ownValue,
   propertyLabel,
   SUMMARY_KIND_BY_NAME,
-  toSortKeys,
   viewColumnIds,
+  viewColumnWidths,
   viewIds,
+  viewOrder,
 } from "../baseProperties";
 import type { BaseSessionRequest } from "../baseSession";
 import { parseBase } from "../engine/format/file";
@@ -23,6 +23,7 @@ import {
   type BaseStatus,
   type BaseSummaries,
   type CellId,
+  type ColumnWidths,
   cellKey,
   type RowHeight,
   type SortKey,
@@ -145,6 +146,7 @@ interface ViewDefinition {
   id: string;
   rowHeight: RowHeight;
   columns: readonly BaseColumn[];
+  widths: ColumnWidths;
   group: SortKey | null;
   sort: readonly SortKey[];
   summaries: readonly [columnId: string, kind: SummaryKind][];
@@ -154,17 +156,15 @@ function toDefinition(base: Base, viewId: string): ViewDefinition {
   const views = base.views ?? [];
   const view = views[viewIds(views).indexOf(viewId)];
   if (!view) throw new Error(`The preview has no view with the ID ${viewId}.`);
-  const sizes = view["columnSize"] as Record<string, number> | undefined;
   return {
     id: viewId,
     rowHeight: view["rowHeight"] === "tall" ? "tall" : "short",
     columns: viewColumnIds(view).flatMap((id) => {
       const column = COLUMNS.find((known) => known.id === id);
-      const width = ownValue(sizes, id);
-      return column ? { ...column, label: propertyLabel(base, id), ...(width !== undefined && { width }) } : [];
+      return column ? { ...column, label: propertyLabel(base, id) } : [];
     }),
-    group: toSortKeys(view.groupBy && [view.groupBy])[0] ?? null,
-    sort: toSortKeys(view.sort),
+    widths: viewColumnWidths(view),
+    ...viewOrder(view),
     summaries: Object.entries(view.summaries ?? {}).flatMap(([id, name]): [string, SummaryKind][] => {
       const kind = SUMMARY_KIND_BY_NAME.get(name);
       return kind ? [[fullPropertyId(id), kind]] : [];
@@ -310,6 +310,7 @@ export class GeneratedBase {
       order: Uint32Array.from(order),
       groups,
       summaries: this.summarize(order, view),
+      widths: view.widths,
     };
   }
 

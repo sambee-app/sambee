@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import { fullPropertyId, propertyLabel, SUMMARY_KIND_BY_NAME, summaryName } from "../baseProperties";
+import { fullPropertyId, propertyKey, propertyLabel, SUMMARY_KIND_BY_NAME, summaryName } from "../baseProperties";
 import type { Base, BaseView } from "../engine/query/base";
 import { type BaseColumn, type SummaryKind, splitPropertyId } from "../protocol";
 import type { CellType } from "../values";
@@ -22,8 +22,7 @@ export function propertyOptions(
 ): BaseColumn[] {
   const ids = new Map<string, string>();
   const add = (id: string) => {
-    // Obsidian does not distinguish `status` and `Status`.
-    const key = splitPropertyId(id).source === "note" ? id.toLowerCase() : id;
+    const key = propertyKey(id);
     if (!ids.has(key)) ids.set(key, id);
   };
   for (const id of first) add(id);

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BaseDraft } from "../../bases/baseDraft";
 import { keepBase } from "../../bases/keptBase";
 import type { NotesBaseSource } from "../../bases/notesBaseSource";
-import type { LinkedFile, ViewerNavigation } from "../../hooks/useRoutedViewerEditing";
+import type { LinkedFile, ViewerLeaveGuard, ViewerNavigation } from "../../hooks/useRoutedViewerEditing";
 import api from "../../services/api";
 import { authSession } from "../../services/authSession";
 import { createMockAuthToken } from "../../test/fixtures/users";
@@ -12,10 +12,11 @@ import { type FileEntry, FileType } from "../../types";
 import type { ViewerComponentProps } from "../../utils/FileTypeRegistry";
 import { mockDirectoryListing, renderBrowserAndFlush } from "./FileBrowser.test.utils";
 
-/** One entry for each source that a base viewer created. */
-const { sources, saveBase } = vi.hoisted(() => ({
+/** One entry for each source that a base viewer created. `cellGuard` is the guard of the open base for unsaved cells. */
+const { sources, saveBase, cellGuard } = vi.hoisted(() => ({
   sources: [] as { dispose: () => void; draft: BaseDraft }[],
   saveBase: vi.fn(),
+  cellGuard: { shouldBlock: vi.fn(() => false), requestLeave: vi.fn<ViewerLeaveGuard["requestLeave"]>() },
 }));
 
 vi.mock("../../services/api");
@@ -52,6 +53,7 @@ vi.mock("../../components/Viewer/MarkdownViewer", () => ({
 }));
 vi.mock("../../components/Viewer/TextEditor", () => ({ default: viewerMock("text", []) }));
 vi.mock("../../components/Viewer/BaseViewer", async () => {
+  const { useEffect } = await import("react");
   const { BaseDraft } = await import("../../bases/baseDraft");
   const Viewer = viewerMock("base", [
     { path: "First.md", viewerId: "markdown" },
@@ -66,6 +68,11 @@ vi.mock("../../components/Viewer/BaseViewer", async () => {
         sources.push(source);
         return source as unknown as NotesBaseSource;
       });
+      const onGuardChange = props.navigation?.onGuardChange;
+      useEffect(() => {
+        onGuardChange?.(cellGuard);
+        return () => onGuardChange?.(null);
+      }, [onGuardChange]);
       return <Viewer {...props} />;
     },
   };
@@ -95,6 +102,7 @@ const expectFileList = () => waitFor(() => expect(screen.queryByRole("dialog")).
 describe("a note that a base opened", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    cellGuard.shouldBlock.mockReturnValue(false);
     sources.length = 0;
     authSession.setAuthenticated(createMockAuthToken({ access_token: "fake-token", token_type: "bearer" }), false);
     setupSuccessfulApiMocks(api as unknown as ApiMock);
@@ -188,6 +196,12 @@ describe("a note that a base opened", () => {
   });
 
   describe("with unsaved changes of the view", () => {
+    const openBase = async () => {
+      const { router } = await renderBrowserAndFlush(DIRECTORY);
+      await click(/file: projects\.base/i);
+      await expectViewer("base", "Projects.base");
+      return router;
+    };
     const draft = () => sources[0]?.draft as BaseDraft;
     const changeView = () => act(() => void draft().change({ type: "rename-view", view: 0, name: "Mine" }));
     const sortView = () => act(() => void draft().change({ type: "sort", view: 0, sort: [{ columnId: "file.name", descending: false }] }));
@@ -251,9 +265,7 @@ describe("a note that a base opened", () => {
     });
 
     it("asks before the base closes", async () => {
-      await renderBrowserAndFlush(DIRECTORY);
-      await click(/file: projects\.base/i);
-      await expectViewer("base", "Projects.base");
+      await openBase();
       changeView();
       await click("Close viewer");
       // The table of the base shows the question, and this test has no table.
@@ -275,6 +287,88 @@ describe("a note that a base opened", () => {
       await click("Close viewer");
       await expectFileList();
       expect(closeTab()).toBe(false);
+    });
+
+    it.each([
+      ["failed", { status: "failed", problem: { kind: "connection" } }],
+      ["found another version", { status: "changed", current: { text: `${BASE}# Changed\n`, revision: "3", isUtf8: true } }],
+    ])("asks about a new sort order if the user saved it, but the save in the background %s", async (_name, result) => {
+      let end = (_result: unknown) => {};
+      saveBase.mockReturnValueOnce(
+        new Promise((resolve) => {
+          end = resolve;
+        })
+      );
+      await openBase();
+      sortView();
+      act(() => void draft().save());
+      await click("Open First.md");
+      await expectViewer("note", "First.md");
+      expect(closeTab()).toBe(true);
+      await act(async () => end(result));
+      expect(closeTab()).toBe(true);
+      await click("Close viewer");
+      await expectViewer("base", "Projects.base");
+      await click("Close viewer");
+      expect(draft().getState().isAsking).toBe(true);
+      await act(async () => draft().discard());
+      await expectFileList();
+    });
+
+    it.each([
+      ["large", changeView],
+      ["small", sortView],
+    ])("loses %s changes only when the text of the base opens", async (size, change) => {
+      await openBase();
+      change();
+      const changed = draft().text;
+      /** The user confirms the question about the view, and then decides about the cells that are not saved. */
+      const openText = async (answerCells: "proceed" | "reset") => {
+        cellGuard.shouldBlock.mockReturnValue(true);
+        cellGuard.requestLeave.mockClear();
+        await click("Open Projects.base");
+        if (size === "large") await act(async () => draft().discard());
+        expect(cellGuard.requestLeave).toHaveBeenCalledOnce();
+        expect(draft().text).toBe(changed);
+        cellGuard.shouldBlock.mockReturnValue(false);
+        await act(async () => cellGuard.requestLeave.mock.calls[0]?.[0][answerCells]());
+      };
+      await openText("reset");
+      await expectViewer("base", "Projects.base");
+      expect(draft().text).toBe(changed);
+      expect(draft().getState().changes).not.toBeNull();
+
+      await openText("proceed");
+      await expectViewer("text", "Projects.base");
+      expect(draft().text).toBe(BASE);
+      await click("Close viewer");
+      await expectViewer("base", "Projects.base");
+      expect(sources).toHaveLength(1);
+      expect(draft().getState().changes).toBeNull();
+    });
+
+    it("loses a new sort order without a question if the text of the base opens", async () => {
+      await openBase();
+      sortView();
+      await click("Open Projects.base");
+      await expectViewer("text", "Projects.base");
+      expect(draft().getState()).toMatchObject({ changes: null, isAsking: false });
+      await click("Close viewer");
+      await expectViewer("base", "Projects.base");
+      expect(draft().text).toBe(BASE);
+    });
+
+    it("keeps them if the user stays because of cells that are not saved", async () => {
+      await openBase();
+      changeView();
+      const changed = draft().text;
+      cellGuard.shouldBlock.mockReturnValue(true);
+      await click("Close viewer");
+      await act(async () => draft().discard());
+      await act(async () => cellGuard.requestLeave.mock.calls[0]?.[0].reset());
+      await expectViewer("base", "Projects.base");
+      expect(draft().text).toBe(changed);
+      expect(closeTab()).toBe(true);
     });
 
     it("loses a new sort order without a question", async () => {

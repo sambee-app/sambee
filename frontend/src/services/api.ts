@@ -141,6 +141,8 @@ import {
 
 export { ExpiredEditLockError } from "./storageContracts";
 
+type FileContentOptions = Pick<StorageRequestOptions, "signal" | "onRevision">;
+
 const COMPANION_TIMING_BROWSE_OPERATIONS = new Set(["directories", "list", "info"]);
 const COMPANION_TIMING_OTHER_ROUTE = "/{route}";
 
@@ -3654,63 +3656,6 @@ class ApiService {
     return `${baseUrl}/viewer/${segment}/download?path=${encodeURIComponent(path)}`;
   }
 
-  async getFileBlob(connectionId: string, path: string, options: { signal?: AbortSignal } = {}): Promise<Blob> {
-    try {
-      const segment = getBrowseSegment(connectionId);
-      const { client, extraConfig } = await this.getClientConfig(connectionId);
-      const response = await client.get<ArrayBuffer>(`/viewer/${segment}/file`, {
-        ...extraConfig,
-        params: { path },
-        responseType: "arraybuffer",
-        signal: options.signal,
-      });
-
-      const contentType = getResponseContentType(response.headers["content-type"], "application/octet-stream");
-      const data = response.data instanceof ArrayBuffer ? response.data : new ArrayBuffer(0);
-      return new Blob([data], { type: contentType });
-    } catch (error) {
-      if (axios.isAxiosError(error)) {
-        if (typeof error.response?.data === "string") {
-          try {
-            const json = JSON.parse(error.response.data);
-            throw {
-              ...error,
-              response: {
-                ...error.response,
-                data: json,
-              },
-            };
-          } catch {
-            // Ignore parsing failures and continue to the ArrayBuffer branch.
-          }
-        }
-      }
-
-      if (axios.isAxiosError(error) && error.response?.data instanceof ArrayBuffer) {
-        const decoder = new TextDecoder();
-        const text = decoder.decode(error.response.data);
-        try {
-          const json = JSON.parse(text);
-          const newError = {
-            ...error,
-            response: {
-              ...error.response,
-              data: json,
-            },
-          };
-          throw newError;
-        } catch (parseError) {
-          if (parseError instanceof SyntaxError) {
-            throw error;
-          }
-          throw parseError;
-        }
-      }
-
-      throw error;
-    }
-  }
-
   async downloadFile(connectionId: string, path: string, filename: string, signal?: AbortSignal): Promise<void> {
     const url = await this.issueBrowserDownloadUrl(connectionId, path, undefined, signal);
     if (!signal?.aborted) this.startNativeDownload(url, filename);
@@ -3813,21 +3758,32 @@ class ApiService {
     setTimeout(() => URL.revokeObjectURL(blobUrl), 0);
   }
 
-  async getFileContent(
+  /** The text of a file. The browser replaces each part that is not UTF-8, and removes a byte order mark. */
+  async getFileContent(connectionId: string, path: string, options: FileContentOptions = {}): Promise<string> {
+    return this.readFile<string>(connectionId, path, "text", options);
+  }
+
+  /** The bytes of a file, without a change by the browser. */
+  async getFileBlob(connectionId: string, path: string, options: FileContentOptions = {}): Promise<Blob> {
+    return this.readFile<Blob>(connectionId, path, "blob", options);
+  }
+
+  private async readFile<Content>(
     connectionId: string,
     path: string,
-    options: Pick<StorageRequestOptions, "signal" | "onRevision"> = {}
-  ): Promise<string> {
+    responseType: "text" | "blob",
+    { signal, onRevision }: FileContentOptions
+  ): Promise<Content> {
     const segment = getBrowseSegment(connectionId);
     const { client, extraConfig } = await this.getClientConfig(connectionId);
-    const response = await client.get(`/viewer/${segment}/file`, {
+    const response = await client.get<Content>(`/viewer/${segment}/file`, {
       ...extraConfig,
       params: { path },
-      responseType: "text",
-      ...(options.signal ? { signal: options.signal } : {}),
+      responseType,
+      ...(signal ? { signal } : {}),
     });
     const revision: unknown = response.headers?.[FILE_REVISION_HEADER];
-    if (typeof revision === "string" && revision) options.onRevision?.(revision);
+    if (typeof revision === "string" && revision) onRevision?.(revision);
     return response.data;
   }
 

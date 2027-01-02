@@ -158,6 +158,19 @@ describe("save", () => {
     expect(draft.text).toBe(SHARED);
   });
 
+  it("includes the deletion of a view, also if the user adds another one", () => {
+    draft.change({ type: "add-view", name: "New" });
+    draft.change({ type: "delete-view", view: 0 });
+    expect(draft.getState().changes).toMatchObject({ views: new Set(["New"]), hasDeletedViews: true });
+    draft.change({ type: "rename-view", view: 0, name: "All" });
+    expect(draft.getState().changes).toMatchObject({ views: new Set(["All"]), hasDeletedViews: true });
+    draft.reset();
+    draft.change({ type: "add-view", name: "New" });
+    draft.change({ type: "delete-view", view: 1 });
+    draft.change(RENAME);
+    expect(draft.getState().changes).toMatchObject({ views: new Set(["Mine"]), hasDeletedViews: false });
+  });
+
   it("is not possible without write access, and nothing asks about it", async () => {
     draft.setReadOnly(true);
     draft.change(RENAME);
@@ -272,9 +285,11 @@ describe("question before a loss of changes", () => {
     draft.change(SORT);
     draft.change({ ...RENAME, name: "Other" });
     const third = leave();
+    const { text } = draft;
     draft.discard();
     expect(third.proceed).toHaveBeenCalledOnce();
-    expect(draft.text).toBe(RENAMED);
+    // Another question can follow, and the user can still stay there. So only the step itself ends the changes.
+    expect(draft.text).toBe(text);
     expect(first.proceed).not.toHaveBeenCalled();
   });
 
@@ -320,20 +335,70 @@ describe("question before a loss of changes", () => {
     expect(proceed).toHaveBeenCalledOnce();
   });
 
-  it("appears before a reset or the text of the file ends large changes", () => {
-    const openText = vi.fn();
+  it("appears before a reset ends large changes", () => {
     draft.change(SORT);
-    draft.end(openText);
-    expect(openText).toHaveBeenCalledOnce();
+    draft.requestReset();
     expect(draft.text).toBe(SAVED);
     draft.change(RENAME);
-    draft.end(openText);
+    draft.requestReset();
     expect(draft.text).toBe(RENAMED);
     draft.cancel();
     expect(draft.text).toBe(RENAMED);
-    draft.end(openText);
+    draft.requestReset();
     draft.discard();
     expect(draft.text).toBe(SAVED);
-    expect(openText).toHaveBeenCalledTimes(2);
+    expect(draft.getState()).toMatchObject(UNCHANGED);
+  });
+
+  it.each<[string, BaseSaveResult]>([
+    ["failed", { status: "failed", problem: { kind: "connection" } }],
+    ["found another version", { status: "changed", current: file(THEIRS) }],
+  ])("appears also for small changes that the user saved, if the save ended earlier and %s", async (_name, result) => {
+    draft.change(SORT);
+    save.mockResolvedValueOnce(result);
+    await draft.save();
+    expect(draft.mustAsk).toBe(true);
+    // Neither the decision for their own version nor one more change brings their changes into the file.
+    draft.keepDraft();
+    draft.change(HIDE);
+    expect(draft.getState()).toMatchObject({ changes: { areLarge: false }, problem: null, hasConflict: false });
+    const { proceed } = leave();
+    expect(proceed).not.toHaveBeenCalled();
+    await draft.saveAndProceed();
+    expect(proceed).toHaveBeenCalledOnce();
+
+    draft.change(SORT);
+    draft.change(NO_SORT);
+    draft.change(SORT);
+    expect(draft.mustAsk).toBe(false);
+  });
+
+  describe("ends if there is nothing to save anymore", () => {
+    /** Another program wrote the same change, and a comment. */
+    const SAME = `# Another comment\n${RENAMED}`;
+
+    it("because the version of another program contains the same changes", async () => {
+      draft.change(RENAME);
+      const { proceed, reset } = leave();
+      save.mockResolvedValueOnce({ status: "changed", current: file(SAME) });
+      await draft.saveAndProceed();
+      expect(draft.getState()).toMatchObject({ isAsking: true, hasConflict: true });
+      draft.keepDraft();
+      expect(draft.getState()).toMatchObject({ ...UNCHANGED, isAsking: false });
+      expect(draft.text).toBe(SAME);
+      expect(proceed).toHaveBeenCalledOnce();
+      expect(reset).not.toHaveBeenCalled();
+      expect(save).toHaveBeenCalledOnce();
+    });
+
+    it("because the file has the text of the user now", () => {
+      draft.change(RENAME);
+      const { proceed } = leave();
+      read(THEIRS);
+      expect(draft.getState().isAsking).toBe(true);
+      read(RENAMED);
+      expect(draft.getState()).toMatchObject({ ...UNCHANGED, isAsking: false });
+      expect(proceed).toHaveBeenCalledOnce();
+    });
   });
 });

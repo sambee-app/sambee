@@ -140,7 +140,10 @@ abstract class ApiStorageBackend implements StorageBackend {
     const id = connectionId(location.target);
     if (location.target.kind === "local") assertLocalPreviewSupported(location.path, request, options);
     if (options?.download || request.kind === "raw") return api.getOriginalFileBlob(id, location.path, options);
-    if (request.kind === "text") return new Blob([await api.getFileContent(id, location.path, options)], { type: "text/plain" });
+    if (request.kind === "text") {
+      if (request.exact) return api.getFileBlob(id, location.path, options);
+      return new Blob([await api.getFileContent(id, location.path, options)], { type: "text/plain" });
+    }
     if (request.kind === "image")
       return api.getImageBlob(id, location.path, {
         ...options,

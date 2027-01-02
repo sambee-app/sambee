@@ -1,6 +1,14 @@
 import { CellConverter } from "./baseCells";
 import { findEntry, type UnsavedProperties } from "./baseEdits";
-import { fullPropertyId, NAME_COLUMN_ID, ownValue, propertyLabel, SUMMARY_KIND_BY_NAME, viewColumnIds } from "./baseProperties";
+import {
+  fullPropertyId,
+  NAME_COLUMN_ID,
+  ownValue,
+  propertyLabel,
+  SUMMARY_KIND_BY_NAME,
+  viewColumnIds,
+  viewColumnWidths,
+} from "./baseProperties";
 import { type BaseFile, type BaseHost, type EvaluationContext, type FileLink, RowScope } from "./engine/expr/evaluate";
 import type { Base, BaseView } from "./engine/query/base";
 import { arrangeRows, filterRows, type OnExpression, summarize } from "./engine/query/query";
@@ -20,6 +28,7 @@ import {
   type BaseSummaries,
   type BaseSummary,
   type BaseViewSettings,
+  type ColumnWidths,
   type RowHeight,
   type RowReadOnlyReason,
   splitPropertyId,
@@ -90,6 +99,7 @@ export interface ArrangedView {
   order: Uint32Array;
   groups: readonly BaseGroup[] | null;
   summaries: BaseSummaries;
+  widths: ColumnWidths;
 }
 
 /** Connects the engine with the notes of one vault or folder. The values stay the same until there is a new evaluation. */
@@ -178,6 +188,7 @@ export class BaseEvaluation {
       order: Uint32Array.from(visible, (scope) => indexes.get(scope) ?? 0),
       groups: groups ?? null,
       summaries: this.summariesOf(view, settings.columns, visible),
+      widths: viewColumnWidths(view),
     };
   }
 
@@ -232,23 +243,12 @@ export class BaseEvaluation {
   }
 
   private columnsOf(view: BaseView): BaseColumn[] {
-    const { columnSize } = view;
-    const widths = new Map(
-      Object.entries(columnSize !== null && typeof columnSize === "object" ? columnSize : {}).map(([id, width]) => [
-        fullPropertyId(id),
-        width,
-      ])
-    );
-    return viewColumnIds(view).map((id) => {
-      const width: unknown = widths.get(id);
-      return {
-        id,
-        label: propertyLabel(this.input.base, id),
-        type: null,
-        source: splitPropertyId(id).source,
-        ...(typeof width === "number" && width > 0 && { width }),
-      };
-    });
+    return viewColumnIds(view).map((id) => ({
+      id,
+      label: propertyLabel(this.input.base, id),
+      type: null,
+      source: splitPropertyId(id).source,
+    }));
   }
 
   private rowsOf(scopes: readonly RowScope[], columns: readonly BaseColumn[]): BaseRow[] {

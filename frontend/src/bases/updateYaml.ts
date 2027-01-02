@@ -3,6 +3,7 @@ import { parseYaml, readYaml, YamlSyntaxError } from "./engine/format/yaml";
 import {
   applyTextChange,
   combineChanges,
+  commentPositions,
   contentEnd,
   endOfLine,
   ItemTexts,
@@ -10,6 +11,7 @@ import {
   keyEnd,
   lineBreakOf,
   sameValue,
+  splitByteOrderMark,
   startOfLine,
   type TextChange,
   toPropertyLines,
@@ -67,8 +69,11 @@ function includeComments(text: string, end: number, indent: number): number {
 /** Collects the changes between the value in a YAML text and a new value. Parts without a difference keep their text. */
 class YamlUpdate {
   readonly changes: TextChange[] = [];
+  private readonly comments: readonly number[];
 
-  constructor(private readonly text: string) {}
+  constructor(private readonly text: string) {
+    this.comments = commentPositions(text);
+  }
 
   /** Returns false if the new value has another structure. Then its parent must write it. */
   update(node: unknown, known: unknown, value: unknown): boolean {
@@ -88,8 +93,9 @@ class YamlUpdate {
     this.changes.push({ from, to, insert });
   }
 
-  private replaceFlow(from: number, to: number, insert: string): void {
-    if (/(^|\s)#/.test(this.text.slice(from, to))) throw new UnsupportedLayout();
+  /** For a part of the text that can contain comments. They would get lost. */
+  private replaceWithoutComments(from: number, to: number, insert: string): void {
+    if (this.comments.some((position) => position >= from && position < to)) throw new UnsupportedLayout();
     this.replace(from, to, insert);
   }
 
@@ -126,7 +132,7 @@ class YamlUpdate {
     const line = startOfLine(this.text, start);
     if (this.text.slice(line, start).trim() === "") this.replace(line, startOfNextLine(this.text, end), "");
     // The first setting of a list item is on the line with the dash. The next setting takes its place.
-    else this.replaceFlow(start, expectFound(next), "");
+    else this.replaceWithoutComments(start, expectFound(next), "");
   }
 
   private updateEntry(pair: Pair, indent: string, known: unknown, value: unknown): void {
@@ -137,11 +143,11 @@ class YamlUpdate {
     const range = valueRange(text, pair.value);
     if (range && range.from > nameLineEnd) {
       // The old value is below its name.
-      this.replaceFlow(nameLineEnd, range.to, "");
+      this.replaceWithoutComments(nameLineEnd, range.to, "");
       this.addValue(afterName, nameLineEnd, indent, value);
       return;
     }
-    if (isCollection(pair.value)) this.replaceFlow(afterName, range?.to ?? afterName, "");
+    if (isCollection(pair.value)) this.replaceWithoutComments(afterName, range?.to ?? afterName, "");
     else this.replace(afterName, range?.to ?? afterName, "");
     this.addValue(afterName, endOfLine(text, range?.to ?? afterName), indent, value);
   }
@@ -170,13 +176,13 @@ class YamlUpdate {
       if (start === undefined) return toFlowYaml({ [name]: value[name] }).slice(1, -1);
       return this.text.slice(start, expectFound(contentEnd(this.text, pair?.value ?? pair?.key)));
     });
-    this.replaceFlow(range[0], range[1], `{ ${entries.join(", ")} }`);
+    this.replaceWithoutComments(range[0], range[1], `{ ${entries.join(", ")} }`);
   }
 
   private updateFlowValue(node: unknown, known: unknown, value: unknown): void {
     if (this.update(node, known, value)) return;
     const range = expectFound(isNode(node) && !isMissingValue(node) ? node.range : null);
-    this.replaceFlow(range[0], range[1], toFlowYaml(value));
+    this.replaceWithoutComments(range[0], range[1], toFlowYaml(value));
   }
 
   private updateList(list: YAMLSeq, known: readonly unknown[], values: readonly unknown[]): void {
@@ -195,7 +201,7 @@ class YamlUpdate {
       return { value: known[index], text: this.text.slice(itemRange[0], itemRange[1]) };
     });
     const texts = new ItemTexts(items);
-    this.replaceFlow(range[0], range[1], `[${values.map((value) => texts.take(value) ?? toFlowYaml(value)).join(", ")}]`);
+    this.replaceWithoutComments(range[0], range[1], `[${values.map((value) => texts.take(value) ?? toFlowYaml(value)).join(", ")}]`);
   }
 
   private arrangeList(list: YAMLSeq, known: readonly unknown[], values: readonly unknown[]): void {
@@ -241,9 +247,10 @@ function appendValue(text: string, value: unknown): TextChange {
  * YAML permits many layouts. So this reads the result again, and returns `null` if it is not exactly `value`. Then a change
  * would damage another part of the text, for example through an anchor.
  */
-export function updateYaml(text: string, value: unknown): string | null {
+export function updateYaml(original: string, value: unknown): string | null {
+  const [mark, text] = splitByteOrderMark(original);
   const known = readYaml(text).value;
-  if (sameValue(known, value)) return text;
+  if (sameValue(known, value)) return original;
   const { contents } = parseYaml(text).document;
   const update = new YamlUpdate(text);
   try {
@@ -252,7 +259,7 @@ export function updateYaml(text: string, value: unknown): string | null {
     const changes = update.changes.sort((left, right) => left.from - right.from || left.to - right.to);
     const change = combineChanges(text, changes);
     const result = applyTextChange(text, { ...change, insert: change.insert.replace(/\r?\n/g, lineBreakOf(text)) });
-    return sameValue(readYaml(result).value, value) ? result : null;
+    return sameValue(readYaml(result).value, value) ? mark + result : null;
   } catch (error) {
     if (error instanceof UnsupportedLayout || error instanceof YamlSyntaxError) return null;
     throw error;

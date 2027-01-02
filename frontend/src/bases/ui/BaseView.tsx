@@ -341,7 +341,10 @@ export function BaseView({
     data.markUserWork();
     columnWidths.resize(columnId, width);
   };
-  const keepWidth = (columnId: string, width: number) => changeShownView({ type: "resize-column", columnId, width });
+  /** The table already shows the width, so it needs no new result. */
+  const keepWidth = (columnId: string, width: number) => {
+    if (viewEdits) source.draft.change({ type: "resize-column", view: viewEdits.index, columnId, width });
+  };
   const setColumnWidth = (columnId: string, width: number | null) => {
     if (width === null) return;
     resizeColumn(columnId, width);
@@ -454,7 +457,7 @@ export function BaseView({
     event.preventDefault();
     stepBack();
   };
-  const resetView = () => source.draft.end();
+  const resetView = () => source.draft.requestReset();
   const saveView = async () => {
     setAnnouncement("");
     if (draft.changes && draft.obstacle) setMessage(t(`bases.draft.obstacles.${draft.obstacle}`));
@@ -614,9 +617,10 @@ export function BaseView({
   const commands: ViewerCommand[] = [
     ...(draft.canSave ? [{ id: saveShortcut.id, title: saveShortcut.description, run: () => void saveView() }] : []),
     ...(draft.changes ? [{ id: "reset-view", title: resetLabel, run: resetView }] : []),
-    ...views
-      .filter(({ id }) => id !== activeViewId)
-      .map(({ id, name }) => ({ id: `view-${id}`, title: t("bases.openView", { name }), run: inBar(() => changeView(id)) })),
+    // A view can have any name, so its name must not be a part of the ID.
+    ...views.flatMap(({ id, name }, index) =>
+      id === activeViewId ? [] : { id: `open-view-${index}`, title: t("bases.openView", { name }), run: inBar(() => changeView(id)) }
+    ),
     ...editCommands,
     // The search for "refresh" must show the quick command first.
     { id: refreshShortcut.id, title: refreshShortcut.description, run: data.refresh },

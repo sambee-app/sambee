@@ -17,9 +17,10 @@ export interface BaseColumn {
   /** Most frequent type in the column. Single cells can have a different type. `null` if the column has no values. */
   type: CellType | null;
   source: ColumnSource;
-  /** Width from the base, in pixels. */
-  width?: number;
 }
+
+/** Widths in pixels, by column ID. */
+export type ColumnWidths = Readonly<Record<string, number>>;
 
 /** The parts of a complete property ID. */
 export function splitPropertyId(id: string): { source: ColumnSource; name: string } {
@@ -100,6 +101,8 @@ export interface BaseResult {
   order: Uint32Array;
   groups: readonly BaseGroup[] | null;
   summaries: BaseSummaries;
+  /** Widths from the base. They are not a part of `data`, because they change without new rows. */
+  widths: ColumnWidths;
 }
 
 /** All other settings of the view are in the text of the base. */

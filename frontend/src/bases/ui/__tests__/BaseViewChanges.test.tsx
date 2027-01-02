@@ -48,7 +48,7 @@ const NOTES: Readonly<Record<string, string>> = {
 const LOCATION = { connectionId: "smb-1", path: PATH };
 
 /** Opens the base, or returns to it from a note. */
-async function open(props: Partial<ComponentProps<typeof BaseView>> = {}) {
+async function open(props: Partial<ComponentProps<typeof BaseView>> = {}, role: "grid" | "treegrid" = "grid") {
   const { source, view } = keepBase(LOCATION, () => new NotesBaseSource(LOCATION, testVault.registry)) as KeptBase;
   const onClose = vi.fn();
   const onOpenNote = vi.fn();
@@ -57,7 +57,7 @@ async function open(props: Partial<ComponentProps<typeof BaseView>> = {}) {
       <BaseView title="Projects" source={source} memory={view} onClose={onClose} onOpenNote={onOpenNote} {...props} />
     </SambeeThemeProvider>
   );
-  await screen.findByRole("grid");
+  await screen.findByRole(role);
   // Wait for the names of the properties.
   await act(async () => {});
   return { user: userEvent.setup(), source, draft: source.draft, onClose, onOpenNote, unmount };
@@ -552,6 +552,24 @@ describe("columns", () => {
     expect(draft.text.match(/columnSize:\n( +note\.budget: \d+\n)( +)- type/)).not.toBeNull();
   });
 
+  it("shows a new width without a query, and the saved width again after a reset", async () => {
+    testVault.write(PATH, BASE.replace("direction: ASC\n", "direction: ASC\n    columnSize:\n      file.name: 200\n"));
+    const { user, source } = await open();
+    const width = () => Number.parseFloat(header("Name").style.width);
+    expect(width()).toBe(200);
+    const post = vi.spyOn(source, "post");
+    await chooseInMenu(user, "Name", "Make wider");
+    // The menu stays open, because the user can choose this entry again.
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(width()).toBeGreaterThan(200));
+    expect(post).not.toHaveBeenCalled();
+    // A change that needs new rows must not fix the unsaved width in the table.
+    await chooseInMenu(user, "due", "Hide column");
+    await click(user, "Reset view");
+    expect(headers()).toEqual(["Name", "State", "budget", "due", "done"]);
+    await waitFor(() => expect(width()).toBe(200));
+  });
+
   it("lists the other properties after the ones of the view, and keeps the order while the menu is open", async () => {
     const { user, draft } = await open();
     await user.click(screen.getByRole("button", { name: "Columns" }));
@@ -609,6 +627,36 @@ describe("sort and group", () => {
   });
 });
 
+/** The columns, the sort order, and the group write the same property in different ways. */
+const MIXED_CASE = BASE.replace("status, budget, due, done", "Status, budget, due, done").replace(
+  "    sort:\n      - property: budget\n",
+  "    groupBy:\n      property: note.DUE\n      direction: ASC\n    sort:\n      - property: status\n"
+);
+
+it("finds a property also if the base writes it in upper and lower case", async () => {
+  testVault.write(PATH, MIXED_CASE);
+  const { user, draft } = await open({}, "treegrid");
+  expect(header("Status")).toHaveAttribute("aria-sort", "ascending");
+  await user.click(screen.getByRole("button", { name: "Sort" }));
+  await screen.findByRole("dialog", { name: "Sort" });
+  expect(screen.getByRole("combobox", { name: "Property 1" })).toHaveTextContent("Status");
+  expect(screen.getByRole("button", { name: "Remove Status" })).toBeInTheDocument();
+  await user.click(screen.getByRole("combobox", { name: "Add property" }));
+  const free = (await screen.findAllByRole("option")).map(({ textContent }) => textContent?.toLowerCase());
+  expect(free).toContain("budget");
+  expect(free).not.toContain("status");
+  await user.keyboard("{Escape}");
+  await select(user, "Direction of Status", "Descending");
+  // The file keeps its own text.
+  expect(draft.text).toBe(MIXED_CASE.replace("property: status\n        direction: ASC", "property: status\n        direction: DESC"));
+
+  await user.keyboard("{Escape}");
+  await user.click(await screen.findByRole("button", { name: "Group" }));
+  await screen.findByRole("dialog", { name: "Group" });
+  expect(screen.getByRole("combobox", { name: "Group by" })).toHaveTextContent("due");
+  expect(screen.getByRole("combobox", { name: "Direction of due" })).toBeInTheDocument();
+});
+
 describe("views", () => {
   it("adds, renames, and duplicates a view, and shows it", async () => {
     const { user, draft } = await open();
@@ -654,6 +702,28 @@ describe("views", () => {
     await user.click(screen.getByRole("button", { name: "View: Open" }));
     expect(isDisabled(await entry("Delete view"))).toBe(true);
   });
+});
+
+it("says that it saves all views if the user deleted one and added another one", async () => {
+  const { user } = await open();
+  await changeViews(user, "Delete view");
+  await answer(user, "Delete the view All?", "Delete");
+  await waitFor(() => expect(grid()).toHaveFocus());
+  await changeViews(user, "Add view");
+  await enterName(user, "New");
+  await waitFor(() => expect(screen.getByRole("button", { name: "View: New" })).toBeInTheDocument());
+  expect(button("Save all views")).toBeInTheDocument();
+  expect(button("Reset all views")).toBeInTheDocument();
+});
+
+it("gives each command its own ID, also if a view has the name of a command", async () => {
+  testVault.write(PATH, BASE.replace("name: Open", "name: add"));
+  const { user } = await open();
+  await user.keyboard("{Control>}p{/Control}");
+  await screen.findByRole("combobox", { name: "Search commands" });
+  const ids = screen.getAllByRole("option").map(({ id }) => id);
+  expect(screen.getByRole("option", { name: "View: add" })).toBeInTheDocument();
+  expect(new Set(ids).size).toBe(ids.length);
 });
 
 it("offers the changes as commands", async () => {

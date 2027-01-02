@@ -1,5 +1,5 @@
 import type { BlockedTransition } from "../hooks/useRoutedViewerEditing";
-import { type BaseChanges, compareBases } from "./baseChanges";
+import { type BaseChanges, compareBases, editViewOrigins, findViewOrigins } from "./baseChanges";
 import type { BaseFileText, BaseSaveProblem, SaveBase } from "./baseFile";
 import { type BaseEdit, editBase, editShownBase } from "./editBase";
 import { BaseFileError, parseBase } from "./engine/format/file";
@@ -72,6 +72,8 @@ export class BaseDraft {
   private shownText = "";
   private readOnly = false;
   private saving: Promise<boolean> | null = null;
+  /** The user tried to save the changes, but they are not in the file. */
+  private isSaveMissing = false;
   private question: BlockedTransition | null = null;
   private current: BaseDraftState = EMPTY;
 
@@ -96,10 +98,10 @@ export class BaseDraft {
     return this.saved;
   }
 
-  /** If the page closes now, large changes or a running save would get lost. */
+  /** If the page closes now, large changes, a running save, or changes that the user tried to save would get lost. */
   get mustAsk(): boolean {
     const { canSave, changes, isSaving } = this.current;
-    return isSaving || (canSave && changes?.areLarge === true);
+    return isSaving || (canSave && (this.isSaveMissing || changes?.areLarge === true));
   }
 
   /** Without write access, the user can change the view for themselves, but there is nothing to save. */
@@ -111,22 +113,24 @@ export class BaseDraft {
 
   /**
    * Takes the content of the file. `known` is {@link file} at the start of the reading. If the user saved in the meantime,
-   * this content can be older than the saved one.
+   * this content can be older than the saved one. While a save runs, only its result decides.
    */
   fileRead(file: BaseFileText, known: BaseFileText | null): void {
-    if (known !== this.saved) return;
+    if (this.saving || known !== this.saved) return;
     if (!this.current.changes || file.text === this.shownText) this.takeFile(file);
     else if (file.text !== known?.text) this.takeNewer(file);
     else {
       this.saved = file;
       this.takeNewer(null);
     }
+    this.continueWithoutChanges();
   }
 
   /** Changes the base, and returns it. `null`: no change is possible now, for example while a save runs. */
   change(edit: BaseEdit): Base | null {
     const { saved } = this;
-    if (!saved || !this.current.base || this.saving) return null;
+    const { base: shown, changes: known } = this.current;
+    if (!saved || !shown || this.saving) return null;
     let { obstacle } = this.current;
     if (!saved.isUtf8) obstacle = "not-utf8";
     let text = obstacle ? null : editBase(this.shownText, edit);
@@ -135,7 +139,8 @@ export class BaseDraft {
       text = editShownBase(this.shownText, edit);
     }
     const base = parseBase(text);
-    const changes = compareBases(parseIfValid(saved.text), base);
+    const savedBase = parseIfValid(saved.text);
+    const changes = compareBases(savedBase, base, editViewOrigins(known?.origins ?? findViewOrigins(savedBase, shown), edit));
     if (changes) {
       this.show(text, { base, changes, obstacle, problem: null });
     } else if (this.newer) {
@@ -154,6 +159,7 @@ export class BaseDraft {
     const { canSave, changes } = this.current;
     if (!saved || !canSave) return Promise.resolve(changes === null);
     this.saving = this.write(text, saved);
+    this.isSaveMissing = true;
     this.update({ isSaving: true, problem: null });
     return this.saving;
   }
@@ -179,6 +185,7 @@ export class BaseDraft {
     const changes = compareBases(parseIfValid(file.text), base);
     if (!changes) {
       this.showFile(file);
+      this.continueWithoutChanges();
       return;
     }
     this.saved = file;
@@ -186,25 +193,22 @@ export class BaseDraft {
     this.update({ changes, hasConflict: false, changedOutside: false });
   }
 
-  /** Asks the user before large changes get lost, and then continues. A running save ends first. */
+  /**
+   * Asks the user before changes get lost, and then continues. A running save ends first. The step must call {@link reset}
+   * itself as soon as nothing can stop it anymore. Until then, the user can still stay and keep their changes.
+   */
   async ask(step: BlockedTransition): Promise<void> {
     // The router replaces the step before this one, so that one needs no answer.
     this.question = step;
-    const hasFailed = this.saving !== null && !(await this.saving);
+    if (this.saving) await this.saving;
     if (this.question !== step) return;
-    if (hasFailed || this.mustAsk) this.update({ isAsking: true });
+    if (this.mustAsk) this.update({ isAsking: true });
     else this.proceed();
   }
 
-  /** Ends the unsaved changes, and then runs `then`. */
-  end(then: () => void = () => {}): void {
-    void this.ask({
-      proceed: () => {
-        this.reset();
-        then();
-      },
-      reset: () => {},
-    });
+  /** Gives up the unsaved changes, but asks the user first if this is necessary. */
+  requestReset(): void {
+    void this.ask({ proceed: () => this.reset(), reset: () => {} });
   }
 
   /** Answer to the question: the user stays. */
@@ -217,7 +221,6 @@ export class BaseDraft {
 
   /** Answer to the question: the changes are not important. */
   discard(): void {
-    this.reset();
     this.proceed();
   }
 
@@ -231,6 +234,11 @@ export class BaseDraft {
     this.question = null;
     this.update({ isAsking: false });
     question?.proceed();
+  }
+
+  /** If there are no changes anymore, there is nothing to ask. This occurs if another program wrote the same changes. */
+  private continueWithoutChanges(): void {
+    if (this.current.isAsking && !this.current.changes) this.proceed();
   }
 
   private async write(text: string, known: BaseFileText): Promise<boolean> {
@@ -280,6 +288,7 @@ export class BaseDraft {
 
   private update(change: Partial<BaseDraftState>): void {
     const next = { ...this.current, ...change };
+    if (!next.changes) this.isSaveMissing = false;
     this.current = { ...next, canSave: !this.readOnly && next.changes !== null && next.obstacle === null };
     for (const listener of this.listeners) listener();
   }

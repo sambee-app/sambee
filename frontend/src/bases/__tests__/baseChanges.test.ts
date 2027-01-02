@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changesOtherViews, compareBases } from "../baseChanges";
+import { changesOtherViews, compareBases, editViewOrigins, findViewOrigins } from "../baseChanges";
 import { type BaseEdit, editBase } from "../editBase";
 import { parseBase } from "../engine/format/file";
 
@@ -29,7 +29,8 @@ function changesAfter(...edits: BaseEdit[]) {
     if (next === null) throw new Error("Expected a base that Sambee can change");
     return next;
   }, BASE);
-  return compareBases(parseBase(BASE), parseBase(text));
+  const saved = parseBase(BASE);
+  return compareBases(saved, parseBase(text), edits.reduce(editViewOrigins, findViewOrigins(saved, saved)));
 }
 
 const ascending = (columnId: string) => ({ columnId, descending: false });
@@ -43,7 +44,7 @@ describe("compareBases", () => {
     ["another position of a column", { type: "move-column", view: 0, columnId: "note.budget", before: "note.status" }],
     ["a column width", { type: "resize-column", view: 0, columnId: "note.budget", width: 200 }],
   ])("calls %s a small change", (_name, edit) => {
-    expect(changesAfter(edit)).toEqual({ views: new Set(["All"]), hasDeletedViews: false, areLarge: false });
+    expect(changesAfter(edit)).toMatchObject({ views: new Set(["All"]), hasDeletedViews: false, areLarge: false });
   });
 
   it.each<[string, BaseEdit, readonly string[]]>([
@@ -56,17 +57,32 @@ describe("compareBases", () => {
     ["another position of a view", { type: "move-view", view: 0, to: 1 }, ["Open", "All"]],
   ])("calls %s a large change", (_name, edit, views) => {
     const changes = changesAfter(edit);
-    expect(changes?.areLarge).toBe(true);
+    expect(changes).toMatchObject({ hasDeletedViews: false, areLarge: true });
     expect([...(changes?.views ?? [])]).toEqual(views);
   });
 
   it("finds a deleted view, and does not mark the views after it", () => {
-    expect(changesAfter({ type: "delete-view", view: 0 })).toEqual({ views: new Set(), hasDeletedViews: true, areLarge: true });
+    expect(changesAfter({ type: "delete-view", view: 0 })).toMatchObject({ views: new Set(), hasDeletedViews: true, areLarge: true });
+  });
+
+  it.each<[string, readonly BaseEdit[], readonly string[]]>([
+    ["a new view", [{ type: "add-view", name: "New" }], ["New"]],
+    ["a copy", [{ type: "duplicate-view", view: 0, name: "All 2" }], ["All 2"]],
+    ["a new view with the same name", [{ type: "add-view", name: "Open" }], ["Open"]],
+  ])("finds a deleted view also if there is %s", (_name, edits, views) => {
+    const changes = changesAfter({ type: "delete-view", view: 1 }, ...edits);
+    expect(changes).toMatchObject({ views: new Set(views), hasDeletedViews: true });
+    expect(changes && changesOtherViews(changes, views[0] ?? "")).toBe(true);
+  });
+
+  it("does not take a new name for a deleted and a new view, also in another position", () => {
+    const changes = changesAfter({ type: "rename-view", view: 1, name: "Active" }, { type: "move-view", view: 1, to: 2 });
+    expect(changes).toMatchObject({ views: new Set(["Names", "Active"]), hasDeletedViews: false });
   });
 
   it("finds a large change also among small ones", () => {
     const small: BaseEdit = { type: "sort", view: 1, sort: [ascending("note.status")] };
-    expect(changesAfter(small, { type: "summary", view: 0, columnId: "note.budget", summary: "Sum" })).toEqual({
+    expect(changesAfter(small, { type: "summary", view: 0, columnId: "note.budget", summary: "Sum" })).toMatchObject({
       views: new Set(["All", "Open"]),
       hasDeletedViews: false,
       areLarge: true,
@@ -92,7 +108,7 @@ describe("compareBases", () => {
 });
 
 it("tells if another view has changes, too", () => {
-  const changes = (...views: string[]) => ({ views: new Set(views), hasDeletedViews: false, areLarge: false });
+  const changes = (...views: string[]) => ({ views: new Set(views), hasDeletedViews: false });
   expect(changesOtherViews(changes("All"), "All")).toBe(false);
   expect(changesOtherViews(changes("All", "Open"), "All")).toBe(true);
   expect(changesOtherViews(changes("All"), "Open")).toBe(true);

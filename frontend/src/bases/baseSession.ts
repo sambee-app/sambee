@@ -521,13 +521,14 @@ function* relativePaths(files: ReadonlyMap<string, unknown>, scope: string): Gen
   for (const path of files.keys()) yield pathInScope(path, scope);
 }
 
-/** All settings that do not only change the order, the groups, or the summaries. */
+/** All settings that do not only change the order, the groups, the summaries, or the widths of the columns. */
 function rowSettingsOf({
   sort: _sort,
   limit: _limit,
   groupBy: _groupBy,
   groupOrder: _groupOrder,
   summaries: _summaries,
+  columnSize: _columnSize,
   ...settings
 }: BaseView): unknown {
   return settings;
@@ -535,13 +536,14 @@ function rowSettingsOf({
 
 function toResult({ query, data, arranged }: ShownResult, withData: boolean): BaseResult {
   const { revision, settings, rows } = data;
-  const { total, order, groups, summaries } = arranged;
+  const { total, order, groups, summaries, widths } = arranged;
   return {
     viewId: query.viewId,
     ...(withData && { data: { revision, settings: { ...settings, total }, rows } }),
     order,
     groups,
     summaries,
+    widths,
   };
 }
 
@@ -553,6 +555,7 @@ function isSameResult(left: ShownResult, right: ShownResult): boolean {
     Array.from(arranged.order),
     arranged.groups,
     arranged.summaries,
+    arranged.widths,
     arranged.total,
   ];
   return sameJson(parts(left), parts(right));
