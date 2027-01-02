@@ -47,6 +47,13 @@
 - MP3 files should be easy
 - Videos probably need more dependencies
 
+## Calendar picker icon: hand mouse pointer in Firefox
+
+- Chrome has its own name for the calendar picker icon: `::-webkit-calendar-picker-indicator`
+- Firefox lacks this, so we cannot set a mouse pointer today
+- There's a draft web standard name for the calendar icon: `::picker-icon`
+- Once Firefox supports it, we can set the mouse pointer for Firefox, too
+
 ## Public upload & download links
 
 ### Issue
