@@ -312,7 +312,7 @@ A table that fits into the window is the goal. These rules apply to all columns 
 - Search filters the visible columns while the user types and highlights the matches.
 - Group titles show the value, the number of notes, and the summaries of the group in their columns, as in Obsidian. Users can collapse one group or all groups.
 - Summaries respect the filter and the search.
-- Without a sort order, and for equal values, the rows are in the order of their paths, as in Obsidian.
+- Without a sort order, the rows are in the order of their file names, also in groups. If a sort order gives equal values, the rows are in the order of their paths. Obsidian does the same.
 - The summary row and the group titles show a small label above each value. If the label does not fit into the column, Sambee shows an abbreviation, for example "Avg.". The tooltip and screen readers always have the full label.
 - Search and collapsed groups are temporary. They are never part of the base.
 
@@ -858,7 +858,7 @@ These parts are different from the text above:
 | Labels in the summary row were cut. | The label is above the value. It never makes a column wider, and Sambee shows an abbreviation if the column is too narrow. See [Sort, search, and groups](#sort-search-and-groups). |
 | "First" and "Last" were not clear for dates. | "Earliest" and "Latest" |
 | Group titles showed the value of a summary, but not what it means. | They have the same label as the summary row, for example "Average". A group without a value has no label. |
-| Notes with equal values had a different order than in Obsidian. | The order of their paths, as in Obsidian. Sambee used only the file name before. |
+| Notes with equal values had a different order than in Obsidian. | The order of their paths, as in Obsidian. Sambee used only the file name before. D1b corrected this for views without a sort order: they use the file name. |
 | Changes in Obsidian needed **Refresh changed notes** and then **Update**. | The table shows them automatically. See [Automatic updates](#automatic-updates). |
 | Automatic checks must not run if they are slow or expensive. | Sambee measures each list of files. If it is slow, the table shows **Refresh** and does not check. |
 | "Update" and "Refresh" are the same word in German and other languages. | The button for "New results" is now **Show**. |

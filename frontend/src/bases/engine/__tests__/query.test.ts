@@ -154,27 +154,41 @@ views:
   expect(result.expressions).toEqual(['file.inFolder("p")', "priority", "status", "status"]);
 });
 
-it("keeps the notes of a folder together if the sort of the view does not decide the order", () => {
-  const note = (cuisine: string): SnapshotFile => ({ ctime: 0, mtime: 0, size: 0, frontmatter: { cuisine }, tags: [] });
+describe("the order of notes from several folders", () => {
   const files = {
-    "p/Soups/Bread soup.md": note("Italian"),
-    "p/Desserts/Tiramisu.md": note("Italian"),
-    "p/Desserts/Apple crumble.md": note("British"),
-    "p/Basics/Tomato sauce.md": note("Italian"),
-    "p/Untitled.md": note("Italian"),
+    "p/Soups/Bread soup.md": note({ cuisine: "Italian" }),
+    "p/Desserts/Tiramisu.md": note({ cuisine: "Italian" }),
+    "p/Desserts/Apple crumble.md": note({ cuisine: "British" }),
+    "p/Basics/Tomato sauce.md": note({ cuisine: "Italian" }),
+    "p/Untitled.md": note({ cuisine: "Italian" }),
   };
-  const base = parseBase(
-    "views:\n  - {type: table, name: All}\n  - {type: table, name: Sorted, sort: [{property: cuisine, direction: DESC}]}\n"
-  );
-  // The comparison with a vault in Obsidian 1.15.1 gave this order. With file names, "Bread soup" would be the first note.
-  expect(names(run(base, "Sorted", files, "p/P.base").rows)).toEqual([
-    "Tomato sauce",
-    "Tiramisu",
-    "Bread soup",
-    "Untitled",
-    "Apple crumble",
-  ]);
-  expect(names(run(base, "All", files, "p/P.base").rows)).toEqual(["Tomato sauce", "Apple crumble", "Tiramisu", "Bread soup", "Untitled"]);
+  const runView = (settings: string) => run(parseBase(`views:\n  - {type: table, name: T, ${settings}}\n`), "T", files, "p/P.base");
+
+  // All expected results are from comparisons with a vault in Obsidian 1.15.1, apart from the one with the limit.
+  it("uses the paths if a sort gives equal values", () => {
+    expect(names(runView("sort: [{property: cuisine, direction: DESC}]").rows)).toEqual([
+      "Tomato sauce",
+      "Tiramisu",
+      "Bread soup",
+      "Untitled",
+      "Apple crumble",
+    ]);
+  });
+
+  it.each(["order: [file.name]", "sort: []"])("uses the file names without a sort: %s", (settings) => {
+    expect(names(runView(settings).rows)).toEqual(["Apple crumble", "Bread soup", "Tiramisu", "Tomato sauce", "Untitled"]);
+  });
+
+  it("uses the file names in groups without a sort", () => {
+    expect(groupsOf(runView("groupBy: {property: cuisine, direction: DESC}"))).toEqual([
+      { key: "Italian", rows: ["Bread soup", "Tiramisu", "Tomato sauce", "Untitled"] },
+      { key: "British", rows: ["Apple crumble"] },
+    ]);
+  });
+
+  it("uses the file names for a limit without a sort", () => {
+    expect(names(runView("limit: 2").rows)).toEqual(["Apple crumble", "Bread soup"]);
+  });
 });
 
 it("shows the groups of groupOrder in this order, also without rows, and hides the others", () => {

@@ -62,7 +62,7 @@ Keep these rules:
 - During the first reading, results come early and are marked with `early`. After the first key press or click in the table, new rows wait for **Show**, but the table puts new values into the rows that it shows. Otherwise, a user who starts to work early would see empty cells.
 - An expression can run without an end. The worker reports each expression before it starts. If the answer takes too long, the page stops the worker, names the expression, and starts a new worker.
 - After a restart, `notesBaseSource.ts` opens the base again and sends all edits that aren't saved. It does the same if an error stops the work for one base, because this session never answers the request with the error.
-- Without a sort order, and for equal values, the rows are in the order of their paths, as in Obsidian.
+- Without a sort order, the rows are in the order of their file names, also in groups. If a sort order gives equal values, the rows are in the order of their paths. Obsidian does the same.
 - Identify a group by its `id`, not by its value. Different groups can show the same value, for example two times in the same minute.
 
 ## Changes by Other Programs

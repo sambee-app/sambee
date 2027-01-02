@@ -628,7 +628,9 @@ describe("views", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "View: Last" })).toBeInTheDocument());
 
     await changeViews(user, "Duplicate view");
-    await waitFor(() => expect(screen.getByRole("textbox", { name: "Name of the view" })).toHaveValue("Last 2"));
+    const copy = await screen.findByRole("textbox", { name: "Name of the view" });
+    await waitFor(() => expect(copy).toHaveFocus());
+    expect(copy).toHaveValue("Last 2");
     await user.keyboard("{Enter}");
     await waitFor(() => expect(screen.getByRole("button", { name: "View: Last 2" })).toBeInTheDocument());
     expect(draft.text).toBe(`${BASE}  - type: table\n    name: Last\n  - type: table\n    name: Last 2\n`);

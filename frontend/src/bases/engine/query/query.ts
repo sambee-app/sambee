@@ -57,6 +57,9 @@ export interface ArrangedRows {
   groups: readonly RowGroup[] | null;
 }
 
+/** The order of a view without a sort. The groups and the limit then also use it. */
+const DEFAULT_SORT: readonly PropertyOrder[] = [{ property: "file.name", direction: "ASC" }];
+
 /** Sorts, limits, and groups rows, as Obsidian 1.15.1 does. */
 export function arrangeRows(
   rows: readonly RowScope[],
@@ -64,9 +67,9 @@ export function arrangeRows(
   collate: Collate,
   onExpression: OnExpression
 ): ArrangedRows {
-  // Rows start in the order of their paths, so the notes of a folder stay together; sorts are stable on top of it.
+  // Sorts are stable, so rows with equal values stay in the order of their paths.
   let sorted = [...rows].sort((a, b) => collate(a.path, b.path));
-  for (const key of [...(view.sort ?? [])].reverse()) {
+  for (const key of [...(view.sort?.length ? view.sort : DEFAULT_SORT)].reverse()) {
     onExpression(key.property);
     const values = new Map(sorted.map((row) => [row, row.property(key.property)]));
     sorted.sort((a, b) => compareForSort(values.get(a) ?? NULL, values.get(b) ?? NULL, key.direction === "DESC", collate));
