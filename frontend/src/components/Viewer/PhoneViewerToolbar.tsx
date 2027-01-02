@@ -16,6 +16,7 @@ import { getViewerToolbarForegroundColors } from "../../theme/viewerStyles";
 import { ResponsiveDialogShell } from "../Dialog/ResponsiveDialogShell";
 import type { SearchState, ViewerControlsProps, ViewerToolbarAction } from "./ViewerControls";
 import { ViewerDeleteConfirmationContext, viewerFullscreenContainer } from "./viewerSurfaces";
+import { toolbarActionTooltip } from "./viewerToolbarActions";
 
 const PHONE_TOOLBAR_NARROW = "@container viewer-toolbar (width < 22.5rem)";
 export const PHONE_VIEWER_TOUCH_TARGET_PX = 44;
@@ -229,7 +230,7 @@ export function PhoneViewerToolbar({
                 color="inherit"
                 onClick={save.onClick}
                 aria-label={save.ariaLabel ?? save.label}
-                title={save.title}
+                title={toolbarActionTooltip(save)}
                 disabled={save.disabled}
                 aria-busy={save.busy || undefined}
                 sx={{ ...touchButtonSx, "&.Mui-disabled[aria-busy='true']": { color: "inherit" } }}

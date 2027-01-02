@@ -65,6 +65,10 @@ To rename, delete, copy, or move a file you found, you first had to open its fol
 
 You no longer need to remember the shortcuts of a viewer. Press <kbd>Ctrl</kbd> + <kbd>P</kbd> in the Markdown, text, image, PDF, or base viewer, and type what you want to do.
 
+### See Where You Are on the Keyboard
+
+When you moved through the toolbar of a viewer with <kbd>Tab</kbd>, the light theme didn't show which button had the focus. Now every button has a clearly visible frame. Menus also show the shortcuts of their actions, so you learn them while you work.
+
 ### Leave the Editor Without Waiting
 
 When you closed the editor, Sambee waited for the server before it returned to the document or the file list. On a slow connection, this took a noticeable time. The editor now closes immediately.

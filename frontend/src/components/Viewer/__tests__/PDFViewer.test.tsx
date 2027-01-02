@@ -1328,7 +1328,7 @@ describe("PDFViewer", () => {
       const more = screen.getByRole("button", { name: "More actions" });
       await userEvent.click(more);
       expect(screen.queryByRole("menuitem", { name: /previous page|next page/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole("menuitem", { name: "Keyboard shortcuts" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("menuitem", { name: /^Keyboard shortcuts/ })).not.toBeInTheDocument();
       await userEvent.keyboard("{ArrowDown}{ArrowRight}{Escape}");
       await waitFor(() => expect(more).toHaveFocus());
       expect(counter).toHaveTextContent("1/5");

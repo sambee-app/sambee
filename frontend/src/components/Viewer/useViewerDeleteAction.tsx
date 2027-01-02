@@ -2,7 +2,7 @@ import DeleteIcon from "@mui/icons-material/Delete";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { VIEWER_SHORTCUTS } from "../../config/keyboardShortcuts";
-import { withShortcut } from "../../hooks/useKeyboardShortcuts";
+import { formatShortcut } from "../../hooks/useKeyboardShortcuts";
 import type { ViewerToolbarAction } from "./ViewerControls";
 
 export function useViewerDeleteAction(onDeleteRequest?: () => void, reserveAction = false) {
@@ -17,7 +17,7 @@ export function useViewerDeleteAction(onDeleteRequest?: () => void, reserveActio
       kind: "icon",
       icon: <DeleteIcon />,
       label,
-      title: withShortcut(shortcut),
+      shortcut: formatShortcut(shortcut),
       placement: "delete",
       opens: "dialog",
       disabled: !onDeleteRequest,

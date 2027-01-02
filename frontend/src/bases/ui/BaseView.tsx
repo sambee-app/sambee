@@ -1,7 +1,7 @@
 import { Article, Keyboard, Refresh, RestartAlt, Save, Search, Undo, UnfoldLess, UnfoldMore } from "@mui/icons-material";
 import { Box, CircularProgress, IconButton, Typography, useMediaQuery, useTheme } from "@mui/material";
 import { visuallyHidden } from "@mui/utils";
-import { type RefObject, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type RefObject, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { KeyboardShortcutsHelp } from "../../components/KeyboardShortcutsHelp";
 import { ViewerCommandPalette } from "../../components/Viewer/ViewerCommandPalette";
@@ -10,12 +10,13 @@ import { useViewerOperationError, type ViewerNotice, ViewerNotifications } from 
 import { viewerFullscreenContainer } from "../../components/Viewer/viewerSurfaces";
 import { BASE_TABLE_SHORTCUTS, BROWSER_SHORTCUTS, COMMON_SHORTCUTS, VIEWER_SHORTCUTS } from "../../config/keyboardShortcuts";
 import type { ViewerCommand } from "../../config/viewerCommands";
-import { type KeyboardShortcut, useKeyboardShortcuts, withShortcut } from "../../hooks/useKeyboardShortcuts";
+import { formatShortcut, type KeyboardShortcut, useKeyboardShortcuts, withShortcut } from "../../hooks/useKeyboardShortcuts";
 import { getCurrentRegionalLocale } from "../../i18n";
 import { useSambeeTheme } from "../../theme";
 import { getSecondaryActionStripStyle } from "../../theme/commonStyles";
 import { FILE_BROWSER_ROW_HEIGHT } from "../../theme/constants";
 import { getViewerColors } from "../../theme/viewerStyles";
+import { isImeKeyEvent } from "../../utils/keyboardUtils";
 import { formatLocalizedNumber } from "../../utils/localeFormatting";
 import { changesOtherViews } from "../baseChanges";
 import { NAME_COLUMN_ID, viewColumnIds, viewIds } from "../baseProperties";
@@ -441,6 +442,18 @@ export function BaseView({
     if (searchText) changeSearch("");
     focusTable();
   };
+  /** Each step undoes one thing: the focus returns to the table, the search closes, the base closes. */
+  const stepBack = () => {
+    if (tableRef.current && !tableRef.current.hasFocus()) focusTable();
+    else if (searchOpen) closeSearch();
+    else onClose();
+  };
+  /** The global shortcuts do not apply while a control has the focus. Fields and popups use this key first. */
+  const handleControlEscape = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || event.defaultPrevented || isImeKeyEvent(event)) return;
+    event.preventDefault();
+    stepBack();
+  };
   const resetView = () => source.draft.end();
   const saveView = async () => {
     setAnnouncement("");
@@ -484,7 +497,7 @@ export function BaseView({
     { ...VIEWER_SHORTCUTS.COMMAND_PALETTE, allowInInput: true, handler: () => setShowCommands(true) },
     { ...BROWSER_SHORTCUTS.SHOW_HELP, handler: () => setShowHelp(true) },
     { ...BROWSER_SHORTCUTS.SHOW_HELP_ALTERNATE, allowInInput: true, handler: () => setShowHelp(true) },
-    { ...COMMON_SHORTCUTS.CLOSE, handler: () => (searchOpen ? closeSearch() : onClose()) },
+    { ...COMMON_SHORTCUTS.CLOSE, handler: stepBack },
   ];
   useKeyboardShortcuts({ shortcuts, active: sheetRowId === null });
 
@@ -519,7 +532,7 @@ export function BaseView({
   const helpAction: ViewerToolbarAction = {
     id: "help",
     label: helpLabel,
-    title: withShortcut({ ...BROWSER_SHORTCUTS.SHOW_HELP, description: helpLabel }),
+    shortcut: formatShortcut(BROWSER_SHORTCUTS.SHOW_HELP),
     icon: <Keyboard />,
     onClick: () => setShowHelp(true),
     opens: "dialog",
@@ -670,6 +683,7 @@ export function BaseView({
     <Box
       ref={surfaceRef}
       dir={i18n.dir()}
+      onKeyDown={handleControlEscape}
       sx={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0, bgcolor: "background.default", color: "text.primary" }}
     >
       <ViewerControls

@@ -284,12 +284,16 @@ export const formatShortcut = (
   return [...rules.modifierLabels, formattedMainKeys].join("+");
 };
 
+/** Adds the display label of a shortcut to a text, for example for the tooltip of a button. */
+export const withShortcutLabel = (text: string, shortcutLabel: string | undefined): string =>
+  shortcutLabel ? `${text} (${shortcutLabel})` : text;
+
 /**
  * Get tooltip text with keyboard shortcut
  * Accepts a partial shortcut definition (handler not required for tooltip display)
  */
 export const withShortcut = (shortcut: Omit<KeyboardShortcut, "handler" | "enabled">): string => {
-  return `${shortcut.description} (${formatShortcut(shortcut)})`;
+  return withShortcutLabel(shortcut.description, formatShortcut(shortcut));
 };
 
 /**

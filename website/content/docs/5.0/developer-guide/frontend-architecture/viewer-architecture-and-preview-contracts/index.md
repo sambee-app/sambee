@@ -532,6 +532,8 @@ The centralized toolbar also encodes product behavior that should stay consisten
 - gallery arrows and desktop zoom controls are intentionally reduced on mobile, where gesture-based interaction is preferred
 - share is exposed as a mobile-first affordance, with optional early-intent warming through `onShareIntent`
 - buttons use explicit `aria-label` values and shortcut-oriented `title` text so the control surface remains navigable and self-describing
+- the focus ring of each control has [the text color of the toolbar](../theming-system-and-theme-selection/#focus-rings-on-toolbars-and-panels), because the color for the page can be invisible there
+- menus [show the shortcuts](../keyboard-shortcuts-and-command-model/#shortcuts-in-tooltips-and-menus) of their actions
 - the shared search row manages focus when it opens and preserves consistent close behavior for toggle and Escape-driven exits
 
 ### Legacy Components and Contributor Guidance

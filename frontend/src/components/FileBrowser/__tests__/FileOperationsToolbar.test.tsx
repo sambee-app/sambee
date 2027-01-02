@@ -133,8 +133,8 @@ describe("FileOperationsToolbar", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "More" })).toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "More" }));
-    expect(screen.getByRole("menuitem", { name: "Move" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Move" }));
+    expect(screen.getByRole("menuitem", { name: "Move F1" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move F1" }));
     expect(move.onClick).toHaveBeenCalledOnce();
 
     toolbarWidth = 600;
@@ -185,7 +185,7 @@ describe("FileOperationsToolbar", () => {
 
     const more = await screen.findByRole("button", { name: "More" });
     fireEvent.click(more);
-    fireEvent.click(screen.getByRole("menuitem", { name: "Upload" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Upload F1" }));
     expect(onClick).toHaveBeenCalledOnce();
     expect(onUploadTriggerChange).toHaveBeenCalledWith(more);
     expect(more.isConnected).toBe(true);
@@ -218,7 +218,7 @@ describe("FileOperationsToolbar", () => {
 
     await waitFor(() => expect(screen.getByRole("button", { name: "More" })).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "More" }));
-    const moveMenuItem = screen.getByRole("menuitem", { name: "Move" });
+    const moveMenuItem = screen.getByRole("menuitem", { name: "Move F1" });
     expect(moveMenuItem).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(moveMenuItem);
     expect(move.onClick).not.toHaveBeenCalled();

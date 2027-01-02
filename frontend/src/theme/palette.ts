@@ -24,6 +24,11 @@ export const VIEWER_FALLBACKS = {
 
 export const OVERLAY_SURFACE_CSS_VARIABLE = "--sambee-overlay-surface";
 export const FORM_SURFACE_CSS_VARIABLE = "--sambee-form-surface";
+/**
+ * Color of the focus ring. The default color is only for the background of the page. So each surface with another
+ * background sets this variable, and its controls then use the color automatically.
+ */
+export const FOCUS_COLOR_CSS_VARIABLE = "--sambee-focus-color";
 
 export interface OverlaySurfaceTokens {
   backdrop: string | undefined;

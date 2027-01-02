@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { FOCUS_COLOR_CSS_VARIABLE } from "../../../theme/palette";
 import { ViewerControls } from "../ViewerControls";
 
 function mockMobileMode(isMobile: boolean) {
@@ -31,6 +32,12 @@ describe("ViewerControls", () => {
     const mockClose = vi.fn();
     render(<ViewerControls filename="test.pdf" config={{}} onClose={mockClose} />);
     expect(screen.getByText("test.pdf")).toBeInTheDocument();
+  });
+
+  it("gives its text color to the focus ring of its controls, because the color for the page can be invisible on a toolbar", () => {
+    render(<ViewerControls filename="notes.md" config={{}} onClose={vi.fn()} toolbarText="rgb(1, 2, 3)" />);
+    const button = screen.getByRole("button", { name: "Close" });
+    expect(getComputedStyle(button).getPropertyValue(FOCUS_COLOR_CSS_VARIABLE)).toBe("rgb(1, 2, 3)");
   });
 
   it("renders a filename adornment next to the filename", () => {

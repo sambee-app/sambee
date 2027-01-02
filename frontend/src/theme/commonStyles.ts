@@ -1,13 +1,13 @@
 import type { SxProps, Theme } from "@mui/material";
 import { alpha } from "@mui/material";
+import { FOCUS_OUTLINE_OFFSET_PX, FOCUS_OUTLINE_WIDTH_PX } from "./constants";
+import { FOCUS_COLOR_CSS_VARIABLE } from "./palette";
 import type { ThemeConfig } from "./types";
 
 /**
  * Common reusable style patterns for consistent UI
  */
 
-/** Focus ring width to match FOCUS_OUTLINE_WIDTH_PX from theme constants */
-const FOCUS_RING_WIDTH = 3;
 const CONTAINED_BUTTON_FOCUS_INNER_RING_WIDTH = 1;
 const SEARCH_HIGHLIGHT_OPACITY = {
   light: { other: 0.3, current: 0.36 },
@@ -22,11 +22,22 @@ export function getFocusAccentColor(theme: Theme): string {
   return theme.palette.action.focus ?? getControlAccentColor(theme);
 }
 
+/** The focus color of the surface around the control. Without such a surface, it is `defaultColor`, the color for the page. */
+export function getSurfaceFocusColor(defaultColor: string): string {
+  return `var(${FOCUS_COLOR_CSS_VARIABLE}, ${defaultColor})`;
+}
+
+/** The focus ring of buttons. */
+export const getFocusOutline = (color: string) => ({
+  outline: `${FOCUS_OUTLINE_WIDTH_PX}px solid ${color}`,
+  outlineOffset: `${FOCUS_OUTLINE_OFFSET_PX}px`,
+});
+
 export function getElevatedButtonFocusRing(theme: Theme, color?: "warning" | "error"): string {
   const focusColor = color ? theme.palette[color].main : getFocusAccentColor(theme);
   const ringColor = alpha(focusColor, theme.palette.mode === "dark" ? 0.38 : 0.24);
 
-  return `0 0 0 ${FOCUS_RING_WIDTH}px ${ringColor}`;
+  return `0 0 0 ${FOCUS_OUTLINE_WIDTH_PX}px ${ringColor}`;
 }
 
 export function getContainedButtonFocusVisibleBoxShadow(theme: Theme, shadowIndex = 3): string {
@@ -34,7 +45,7 @@ export function getContainedButtonFocusVisibleBoxShadow(theme: Theme, shadowInde
 }
 
 export function getPillButtonFocusVisibleBoxShadow(theme: Theme): string {
-  return `0 0 0 ${FOCUS_RING_WIDTH - 1}px ${getFocusAccentColor(theme)}`;
+  return `0 0 0 ${FOCUS_OUTLINE_WIDTH_PX - 1}px ${getSurfaceFocusColor(getFocusAccentColor(theme))}`;
 }
 
 export interface SecondaryToolbarSurfaceColors {
@@ -195,13 +206,6 @@ export const secondaryStripButtonIconSx: SxProps<Theme> = {
 export const toolbarIconButtonSx = {
   minWidth: 44,
   minHeight: 44,
-  "&:focus": {
-    outline: "none",
-  },
-  "&.Mui-focusVisible": {
-    outline: "none",
-    boxShadow: (theme) => getPillButtonFocusVisibleBoxShadow(theme),
-  },
   "& .MuiSvgIcon-root": {
     fontSize: "1.5rem",
   },

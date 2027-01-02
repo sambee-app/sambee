@@ -308,6 +308,99 @@ describe("BaseView", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  describe("Escape", () => {
+    it("returns from each control above the table to the table, and only then closes the base", async () => {
+      const { user, grid, onClose } = open();
+      const controls = screen.getAllByRole("button");
+      expect(controls.length).toBeGreaterThan(4);
+      for (const control of controls) {
+        act(() => control.focus());
+        await user.keyboard("{Escape}");
+        expect(grid).toHaveFocus();
+      }
+      expect(onClose).not.toHaveBeenCalled();
+      await user.keyboard("{Escape}");
+      expect(onClose).toHaveBeenCalledOnce();
+    });
+
+    it("returns to the table after a click on a free area of the bar", async () => {
+      const { user, grid, onClose } = open();
+      await user.click(screen.getByText("3 results", { selector: "p:not([role])" }));
+      expect(grid).not.toHaveFocus();
+      await user.keyboard("{Escape}");
+      expect(grid).toHaveFocus();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("stays in the field if the key only cancels the text of an input method", async () => {
+      const { user, onClose } = open();
+      await user.keyboard("{Control>}f{/Control}");
+      const field = await screen.findByRole("textbox", { name: "Search in this view" });
+      fireEvent.keyDown(field, { key: "Escape", isComposing: true });
+      expect(field).toHaveFocus();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("returns to the table before it clears the search", async () => {
+      const { user, source, grid, onClose } = open();
+      await user.keyboard("{Control>}f{/Control}");
+      const field = await screen.findByRole("textbox", { name: "Search in this view" });
+      await user.type(field, "a");
+      act(() => screen.getByRole("button", { name: "Clear search" }).focus());
+      await user.keyboard("{Escape}");
+      expect(grid).toHaveFocus();
+      expect(field).toHaveValue("a");
+      await user.keyboard("{Escape}");
+      expect(field).not.toBeInTheDocument();
+      expect(source.last("query").query.search).toBe("");
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it.each([/^View:/, "Sort", "Group", "Columns"])("closes the popup of the button %s, and returns to the table", async (name) => {
+      const { user, grid, onClose } = open();
+      await user.click(screen.getByRole("button", { name }));
+      const popup = await screen.findByRole(typeof name === "string" && name !== "Columns" ? "dialog" : "menu");
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(popup).not.toBeInTheDocument());
+      await waitFor(() => expect(grid).toHaveFocus());
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("closes the base from a button if there is no table", async () => {
+      const source = new TestSource();
+      const onClose = vi.fn();
+      render(
+        <SambeeThemeProvider>
+          <BaseView title="Projects" source={source} onClose={onClose} onOpenNote={vi.fn()} />
+        </SambeeThemeProvider>
+      );
+      source.send({ type: "failed", requestId: null, problem: { kind: "file", reason: "connection" } });
+      act(() => screen.getByRole("button", { name: "Retry" }).focus());
+      await userEvent.keyboard("{Escape}");
+      expect(onClose).toHaveBeenCalledOnce();
+    });
+  });
+
+  it("shows the shortcuts in its menus, but Enter only where it opens the note", async () => {
+    const { user } = open();
+    const items = () =>
+      screen.getAllByRole("menuitem").map((item) => within(item).queryByText(/./, { selector: "kbd" })?.textContent ?? null);
+    const closeMenu = async () => {
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+    };
+    fireEvent.contextMenu(screen.getByText("Beta"));
+    expect(items()).toEqual(["Enter", "Ctrl+C"]);
+    await closeMenu();
+    fireEvent.contextMenu(screen.getByText("Done", { selector: ".base-text:not(.base-header *)" }));
+    expect(items()).toEqual([null, "Ctrl+C", "F2"]);
+    await closeMenu();
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Keyboard shortcuts ?" }));
+    const help = await screen.findByRole("dialog");
+    expect(within(help).getByText("Copy cell")).toBeInTheDocument();
+  });
+
   const sendNewResults = (source: TestSource, order: number[]) =>
     source.send({ type: "result", requestId: null, result: result({ order: Uint32Array.from(order) }) });
 
@@ -1315,8 +1408,8 @@ describe("BaseView", () => {
       expect(current()).toHaveAttribute("aria-readonly", "true");
       expect(screen.getByText("You have no permission to change files here.")).toBeInTheDocument();
       fireEvent.contextMenu(current()!);
-      expect(await screen.findByRole("menuitem", { name: "Open note" })).toBeInTheDocument();
-      expect(screen.queryByRole("menuitem", { name: "Edit cell" })).not.toBeInTheDocument();
+      expect(await screen.findByRole("menuitem", { name: /^Open note/ })).toBeInTheDocument();
+      expect(screen.queryByRole("menuitem", { name: /^Edit cell/ })).not.toBeInTheDocument();
       expect(source.requests.some(({ type }) => type === "edit-cell")).toBe(false);
     });
 
@@ -1367,7 +1460,7 @@ describe("BaseView", () => {
     it("starts editing from the menu after the menu has closed", async () => {
       const { user } = open();
       fireEvent.contextMenu(screen.getByText("Done", { selector: ".base-text:not(.base-header *)" }));
-      await user.click(await screen.findByRole("menuitem", { name: "Edit cell" }));
+      await user.click(await screen.findByRole("menuitem", { name: /^Edit cell/ }));
       await waitFor(() => expect(screen.getByRole("combobox", { name: "Edit Status" })).toHaveFocus());
     });
   });

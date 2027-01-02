@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { noteIndexClient } from "../../bases/noteIndexClient";
 import { BROWSER_SHORTCUTS, CODEMIRROR_EDITOR_SHORTCUTS, COMMON_SHORTCUTS, VIEWER_SHORTCUTS } from "../../config/keyboardShortcuts";
 import { checkIsTransientError, getTransientErrorMessage, useApiRetry } from "../../hooks/useApiRetry";
-import { useKeyboardShortcuts, withShortcut } from "../../hooks/useKeyboardShortcuts";
+import { formatShortcut, useKeyboardShortcuts } from "../../hooks/useKeyboardShortcuts";
 import { useRoutedViewerEditing } from "../../hooks/useRoutedViewerEditing";
 import { useViewerDocumentTitle } from "../../hooks/useViewerDocumentTitle";
 import { useViewerSharing } from "../../hooks/useViewerSharing";
@@ -1101,7 +1101,7 @@ export const TextEditor: React.FC<ViewerComponentProps> = ({
         kind: "icon",
         icon: <Refresh fontSize={isMobile ? "small" : "medium"} />,
         label: t("viewer.text.retryEditing"),
-        title: withShortcut(COMMON_SHORTCUTS.RETRY_EDITING),
+        shortcut: formatShortcut(COMMON_SHORTCUTS.RETRY_EDITING),
         disabled: isAcquiring || isSaving || isTransitioning,
         onClick: () => void handleEnterEditMode(),
       });

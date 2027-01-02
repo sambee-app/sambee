@@ -55,6 +55,7 @@ import { usePillButtonMenu } from "../../hooks/usePillButtonMenu";
 import { FILESYSTEM_SEARCH_QUERY_MAX_BYTES, validateFilesystemSearchQuery } from "../../services/filesystemSearchContract";
 import { getPillButtonFocusVisibleBoxShadow, getSecondaryToolbarMenuPaperStyle } from "../../theme/commonStyles";
 import { FINE_POINTER_HOVER_MEDIA } from "../../theme/constants";
+import { FOCUS_COLOR_CSS_VARIABLE } from "../../theme/palette";
 import { isImeKeyEvent } from "../../utils/keyboardUtils";
 import { focusLiveSearchOption, type LiveSearchOptions, LiveSearchOptionsPanel } from "./LiveSearchOptions";
 import { PillButtonTooltip } from "./PillButtonTooltip";
@@ -1459,6 +1460,8 @@ export function UnifiedSearchBar({
             top: 0,
             zIndex: 10,
             backgroundColor: "background.default",
+            // The app bar around the field has another background.
+            [FOCUS_COLOR_CSS_VARIABLE]: theme.palette.action.focus,
           }}
         >
           <Box

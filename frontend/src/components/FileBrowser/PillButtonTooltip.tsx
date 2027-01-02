@@ -1,6 +1,6 @@
 import { Tooltip } from "@mui/material";
 import type { ReactElement } from "react";
-import { withShortcut } from "../../hooks/useKeyboardShortcuts";
+import { withShortcut, withShortcutLabel } from "../../hooks/useKeyboardShortcuts";
 
 interface PillButtonTooltipProps {
   label: string;
@@ -11,7 +11,7 @@ interface PillButtonTooltipProps {
 
 /** Provides a consistent accessible tooltip for toolbar pill buttons. */
 export function PillButtonTooltip({ label, shortcut, shortcutLabel, children }: PillButtonTooltipProps) {
-  const title = shortcut ? withShortcut(shortcut) : shortcutLabel ? `${label} (${shortcutLabel})` : label;
+  const title = shortcut ? withShortcut(shortcut) : withShortcutLabel(label, shortcutLabel);
 
   return (
     <Tooltip describeChild title={title}>

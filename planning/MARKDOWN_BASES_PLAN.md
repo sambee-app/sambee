@@ -423,7 +423,7 @@ Each state says what happened and what the user can do.
 | `Ctrl+S` | **Save view** |
 | `Ctrl+P` | Commands |
 | `Ctrl+R` | Refresh |
-| `Esc` | Clear the search, then close the base |
+| `Esc` | Return from a control above the table to the table. Then clear the search. Then close the base. |
 
 Move and resize columns with the keyboard through the column menu. Define all keys in [keyboardShortcuts.ts](../frontend/src/config/keyboardShortcuts.ts).
 

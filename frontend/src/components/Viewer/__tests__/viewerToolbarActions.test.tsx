@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { createEditToolbarAction, createSaveToolbarAction } from "../viewerToolbarActions";
+import { createEditToolbarAction, createSaveToolbarAction, toolbarActionTooltip } from "../viewerToolbarActions";
 
 describe("viewerToolbarActions", () => {
-  it("creates an edit toolbar action with the shared shortcut title", () => {
+  it("creates an edit toolbar action with the shared shortcut", () => {
     const onClick = vi.fn();
 
     const action = createEditToolbarAction({
@@ -17,12 +17,12 @@ describe("viewerToolbarActions", () => {
       kind: "icon",
       label: "Edit",
       disabled: true,
-      title: "Edit (E)",
+      shortcut: "E",
       onClick,
     });
   });
 
-  it("creates a save toolbar action with the shared shortcut title", () => {
+  it("creates a save toolbar action with the shared shortcut", () => {
     const onClick = vi.fn();
 
     const action = createSaveToolbarAction({
@@ -34,8 +34,16 @@ describe("viewerToolbarActions", () => {
       id: "save",
       kind: "icon",
       label: "Save",
-      title: "Save (Ctrl+S)",
+      shortcut: "Ctrl+S",
       onClick,
     });
+  });
+
+  it("adds the shortcut to the tooltip of a button, unless the action has its own explanation", () => {
+    expect(toolbarActionTooltip({ label: "Rebuild" })).toBe("Rebuild");
+    expect(toolbarActionTooltip({ label: "Edit", shortcut: "E" })).toBe("Edit (E)");
+    expect(toolbarActionTooltip({ label: "Edit", shortcut: "E", title: "Another person edits this file" })).toBe(
+      "Another person edits this file"
+    );
   });
 });

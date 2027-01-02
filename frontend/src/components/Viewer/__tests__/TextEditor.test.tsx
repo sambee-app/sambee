@@ -13,6 +13,7 @@ import { loadDraft, snapshotRegisteredDrafts } from "../../../services/draftReco
 import { FileChangedError } from "../../../services/fileRevision";
 import { createStorageBackedTestContentProviderRegistry, readBlobAsText } from "../../../test/helpers";
 import { SambeeThemeProvider } from "../../../theme";
+import { FOCUS_COLOR_CSS_VARIABLE } from "../../../theme/palette";
 import { CODEMIRROR_FIND_HISTORY_STORAGE_KEY, CODEMIRROR_REPLACE_HISTORY_STORAGE_KEY } from "../codeMirrorFindReplaceConstants";
 import { readCodeMirrorFindReplaceHistory } from "../codeMirrorFindReplaceHistory";
 
@@ -1603,7 +1604,12 @@ describe("TextEditor", () => {
     expect(readCodeMirrorFindReplaceHistory(CODEMIRROR_FIND_HISTORY_STORAGE_KEY)).toEqual(["bye", "hello", "recent find"]);
     expect(readCodeMirrorFindReplaceHistory(CODEMIRROR_REPLACE_HISTORY_STORAGE_KEY)).toEqual(["recent replace"]);
 
-    expect(screen.getByRole("button", { name: "Match case" })).toHaveAttribute("aria-pressed", "true");
+    const matchCase = screen.getByRole("button", { name: "Match case" });
+    expect(matchCase).toHaveAttribute("aria-pressed", "true");
+    // The panel has another background than the toolbar.
+    const focusColor = (name: string) => getComputedStyle(screen.getByRole("button", { name })).getPropertyValue(FOCUS_COLOR_CSS_VARIABLE);
+    expect(focusColor("Match case")).not.toBe("");
+    expect(focusColor("Match case")).not.toBe(focusColor("Save"));
     expect(screen.getByRole("button", { name: "Match whole word" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "Use regular expression" })).toHaveAttribute("aria-pressed", "true");
     expect(mockTextEditorCommands.nextSearchResult).toHaveBeenCalledTimes(1);
@@ -1613,7 +1619,7 @@ describe("TextEditor", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent("Next match (F3)");
 
     await user.unhover(screen.getByRole("button", { name: "Next match" }));
-    await user.hover(screen.getByRole("button", { name: "Match case" }));
+    await user.hover(matchCase);
     expect(await screen.findByRole("tooltip")).toHaveTextContent("Toggle case-sensitive matching (Alt+C)");
 
     const replaceAllButton = screen.getByRole("button", { name: "Replace all" });

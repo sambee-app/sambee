@@ -160,7 +160,7 @@ interface BaseViewMenuProps {
   isPhone: boolean;
   isTouch: boolean;
   onChange: (viewId: string) => void;
-  /** The menu is closed, and the user chose a view. */
+  /** The menu is closed, and no action of the menu needs the focus. */
   onClosed: () => void;
 }
 
@@ -169,11 +169,7 @@ export function BaseViewMenu({ views, changedIds, activeId, actions, isPhone, is
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   /** A dialog can get the focus only after the menu returned it. */
-  const afterClose = useRef<(() => void) | null>(null);
-  const closeWith = (action: () => void) => {
-    afterClose.current = action;
-    setOpen(false);
-  };
+  const pendingAction = useRef<(() => void) | null>(null);
   const name = views.find(({ id }) => id === activeId)?.name ?? "";
   const text = (
     <>
@@ -189,9 +185,9 @@ export function BaseViewMenu({ views, changedIds, activeId, actions, isPhone, is
       onOpen={() => setOpen(true)}
       onClose={() => setOpen(false)}
       onClosed={() => {
-        const action = afterClose.current;
-        afterClose.current = null;
-        action?.();
+        const action = pendingAction.current ?? onClosed;
+        pendingAction.current = null;
+        action();
       }}
       label={t("bases.openView", { name })}
       icon={<GridOn />}
@@ -203,7 +199,7 @@ export function BaseViewMenu({ views, changedIds, activeId, actions, isPhone, is
           key={view.id}
           selected={view.id === activeId}
           onClick={() => {
-            closeWith(onClosed);
+            setOpen(false);
             onChange(view.id);
           }}
         >
@@ -228,7 +224,15 @@ export function BaseViewMenu({ views, changedIds, activeId, actions, isPhone, is
       ))}
       {actions.length > 0 && <Divider />}
       {actions.map(({ id, label, disabled, keepOpen, onClick }) => (
-        <MenuItem key={`action-${id}`} disabled={disabled} onClick={keepOpen ? onClick : () => closeWith(onClick)}>
+        <MenuItem
+          key={`action-${id}`}
+          disabled={disabled}
+          onClick={() => {
+            if (keepOpen) return onClick();
+            pendingAction.current = onClick;
+            setOpen(false);
+          }}
+        >
           {label}
         </MenuItem>
       ))}

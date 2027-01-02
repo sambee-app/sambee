@@ -4,6 +4,7 @@ import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { KEYBOARD_SHORTCUT_SCOPE_ATTRIBUTE, useKeyboardShortcutScope } from "../../hooks/useKeyboardShortcuts";
 import { secondaryToolbarMenuPaperSx } from "../../theme/commonStyles";
+import { MenuShortcut } from "../MenuShortcut";
 import type { ViewerToolbarAction } from "./ViewerControls";
 import { viewerFullscreenContainer } from "./viewerSurfaces";
 
@@ -63,6 +64,7 @@ export function DesktopViewerActionMenu({ actions }: { actions: ViewerToolbarAct
                 {action.icon}
               </ListItemIcon>
               <ListItemText primary={action.label} />
+              <MenuShortcut shortcut={action.shortcut} />
             </MenuItem>,
           ])}
         </Menu>

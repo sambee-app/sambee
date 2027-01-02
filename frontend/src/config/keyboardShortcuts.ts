@@ -1044,6 +1044,17 @@ export const BASE_TABLE_SHORTCUTS = {
     label: "Space",
     helpGroup: "editing",
   },
+  /** Only for menus and the help. The table uses the copy event, so that all ways to copy in a browser work. */
+  COPY_CELL: {
+    id: "base-copy-cell",
+    keys: ["c", "C"],
+    get description() {
+      return translate("bases.actions.copyCell");
+    },
+    label: "Ctrl+C",
+    helpGroup: "editing",
+    ctrl: true,
+  },
   UNDO_EDIT: {
     id: "base-undo-edit",
     keys: ["z", "Z"],

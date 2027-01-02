@@ -2,8 +2,10 @@ import { Check } from "@mui/icons-material";
 import { Divider, ListItemIcon, ListItemText, Menu, MenuItem } from "@mui/material";
 import { useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { MenuShortcut } from "../../components/MenuShortcut";
 import { viewerFullscreenContainer } from "../../components/Viewer/viewerSurfaces";
-import { KEYBOARD_SHORTCUT_SCOPE_ATTRIBUTE, useKeyboardShortcutScope } from "../../hooks/useKeyboardShortcuts";
+import { BASE_TABLE_SHORTCUTS } from "../../config/keyboardShortcuts";
+import { formatShortcut, KEYBOARD_SHORTCUT_SCOPE_ATTRIBUTE, useKeyboardShortcutScope } from "../../hooks/useKeyboardShortcuts";
 import { secondaryToolbarMenuPaperSx } from "../../theme/commonStyles";
 import { type BaseColumn, type BaseRow, isNoteRow, type SortKey } from "../protocol";
 import type { CellType } from "../values";
@@ -17,6 +19,8 @@ const NEW_VALUE_TYPES = ["text", "number", "checkbox", "date", "datetime", "list
 interface MenuEntry {
   id: string;
   label: string;
+  /** Does the same in the table, without the menu. */
+  shortcut?: string;
   action: () => void;
   /** The user can select the entry several times. */
   keepOpen?: boolean;
@@ -67,7 +71,7 @@ function EntryMenu({ anchor, open, label, entries, onClose }: EntryMenuProps) {
         },
       }}
     >
-      {entries.flatMap(({ id, label: text, action, keepOpen, selected, checked, disabled, separated }) => [
+      {entries.flatMap(({ id, label: text, shortcut, action, keepOpen, selected, checked, disabled, separated }) => [
         ...(separated ? [<Divider key={`${id}-separator`} />] : []),
         <MenuItem
           key={id}
@@ -78,6 +82,7 @@ function EntryMenu({ anchor, open, label, entries, onClose }: EntryMenuProps) {
         >
           {checked !== undefined && <ListItemIcon>{checked && <Check fontSize="small" />}</ListItemIcon>}
           <ListItemText primary={text} />
+          <MenuShortcut shortcut={shortcut} />
         </MenuItem>,
       ])}
     </Menu>
@@ -181,11 +186,27 @@ export function BaseTableMenu(props: BaseTableMenuProps) {
     );
   } else if (position && column && row) {
     entries.push(
-      { id: "open", label: t(isNoteRow(row) ? "bases.actions.openNote" : "bases.actions.openFile"), action: () => props.onOpenRow(row) },
-      { id: "copy", label: t("bases.actions.copyCell"), action: () => props.onCopy(row, position.column) }
+      {
+        id: "open",
+        label: t(isNoteRow(row) ? "bases.actions.openNote" : "bases.actions.openFile"),
+        // In the other columns, this key does not open the note of the row.
+        ...(isNameColumn && { shortcut: formatShortcut(BASE_TABLE_SHORTCUTS.OPEN) }),
+        action: () => props.onOpenRow(row),
+      },
+      {
+        id: "copy",
+        label: t("bases.actions.copyCell"),
+        shortcut: formatShortcut(BASE_TABLE_SHORTCUTS.COPY_CELL),
+        action: () => props.onCopy(row, position.column),
+      }
     );
     if (editRefusal(column, row, row.cells[position.column] ?? null, readOnly) === null) {
-      entries.push({ id: "edit", label: t("bases.actions.editCell"), action: () => props.onEdit(position) });
+      entries.push({
+        id: "edit",
+        label: t("bases.actions.editCell"),
+        shortcut: formatShortcut(BASE_TABLE_SHORTCUTS.EDIT_CELL),
+        action: () => props.onEdit(position),
+      });
     }
   }
   const isLocked = position?.item === HEADER_ITEM && edits?.isLocked;

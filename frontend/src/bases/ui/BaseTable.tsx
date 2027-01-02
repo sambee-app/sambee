@@ -66,6 +66,8 @@ export interface TableMenuRequest {
 
 export interface BaseTableHandle {
   focus: () => void;
+  /** False while one of its cells is open for editing, because then the editor has the focus. */
+  hasFocus: () => boolean;
   scrollToTop: () => void;
   /** Makes a cell the current one. */
   showCell: (position: CellPosition) => void;
@@ -524,6 +526,7 @@ export const BaseTable = forwardRef<BaseTableHandle, BaseTableProps>(function Ba
 
   useImperativeHandle(ref, () => ({
     focus: () => gridRef.current?.focus({ preventScroll: true }),
+    hasFocus: () => gridRef.current !== null && gridRef.current === document.activeElement,
     scrollToTop: () => rowVirtualizer.scrollToOffset(0),
     showCell: ({ item, column }) => moveTo(item, column),
     startEditing,

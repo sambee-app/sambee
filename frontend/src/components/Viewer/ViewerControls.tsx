@@ -19,11 +19,13 @@ import { useTranslation } from "react-i18next";
 import { COMMON_SHORTCUTS, VIEWER_SHORTCUTS } from "../../config/keyboardShortcuts";
 import { withShortcut } from "../../hooks/useKeyboardShortcuts";
 import { PAGE_INPUT, RESPONSIVE_FONT_SIZE, TOOLBAR_HEIGHT, Z_INDEX } from "../../theme/constants";
+import { FOCUS_COLOR_CSS_VARIABLE } from "../../theme/palette";
 import { getViewerToolbarForegroundColors, VIEWER_DEFAULTS } from "../../theme/viewerStyles";
 import { CompactBadge as Chip } from "../CompactBadge";
 import { DesktopViewerActionMenu } from "./DesktopViewerActionMenu";
 import { PhonePdfPageJump } from "./PhonePdfPageJump";
 import { PHONE_VIEWER_TOUCH_TARGET_PX, PhoneViewerToolbar, phoneViewerPositionSx, ViewerFindScope } from "./PhoneViewerToolbar";
+import { toolbarActionTooltip } from "./viewerToolbarActions";
 
 export const VIEWER_SEARCH_INPUT_ATTRIBUTE = "data-viewer-search-input";
 const FIND_PROGRESS_SPINNER_SIZE = 16;
@@ -174,7 +176,10 @@ interface ViewerToolbarActionBase {
   label: string;
   icon: React.ReactNode;
   ariaLabel?: string;
+  /** An explanation. Without it, the tooltip of a button is the label with the shortcut. */
   title?: string;
+  /** Display label of the keyboard shortcut. Menus show it next to the label of the action. */
+  shortcut?: string;
   disabled?: boolean;
   placement?: "save" | "delete";
   opens?: "find" | "dialog";
@@ -389,7 +394,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
           color="inherit"
           onClick={disabled ? undefined : action.onClick}
           aria-label={action.ariaLabel ?? action.label}
-          title={action.title ?? action.label}
+          title={toolbarActionTooltip(action)}
           disabled={!keepFocusable && disabled}
           aria-disabled={keepFocusable && disabled ? true : undefined}
           aria-busy={action.busy || undefined}
@@ -398,7 +403,6 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
           disableRipple={Boolean(primary)}
           sx={{
             ...(primary && {
-              "&.Mui-focusVisible": { outline: "2px solid currentColor", outlineOffset: -2 },
               "&[aria-disabled='true']": { cursor: "default" },
               "&[aria-disabled='true']:not([aria-busy='true'])": { color: toolbarForegrounds.disabled },
             }),
@@ -416,7 +420,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
         color="inherit"
         onClick={action.onClick}
         aria-label={action.ariaLabel ?? action.label}
-        title={action.title ?? action.label}
+        title={toolbarActionTooltip(action)}
         disabled={controlsDisabled || action.disabled}
         size={isMobile ? "small" : "medium"}
         variant={action.variant ?? "text"}
@@ -433,6 +437,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
     );
   };
 
+  const focusedFieldSx = { "& .MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline": { borderColor: toolbarText } };
   const renderPageField = () => (
     <TextField
       value={pageInput}
@@ -456,7 +461,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
         },
         "& .MuiOutlinedInput-notchedOutline": { borderColor: toolbarForegrounds.border },
         "&:hover .MuiOutlinedInput-notchedOutline": { borderColor: toolbarForegrounds.borderHover },
-        "& .MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline": { borderColor: "primary.main" },
+        ...focusedFieldSx,
         "& .MuiInputBase-input": {
           textAlign: "center",
           padding: `${PAGE_INPUT.PADDING_DESKTOP_PX}px`,
@@ -576,6 +581,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
         width: "100%",
         bgcolor: toolbarBackground,
         color: toolbarText,
+        [FOCUS_COLOR_CSS_VARIABLE]: toolbarText,
         display: "flex",
         alignItems: "center",
         gap: isMobile ? theme.spacing(0.5) : theme.spacing(2),
@@ -936,6 +942,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
                     "&:hover .MuiOutlinedInput-notchedOutline": {
                       borderColor: toolbarForegrounds.borderHover,
                     },
+                    ...focusedFieldSx,
                     "& .MuiInputBase-input::placeholder": {
                       color: toolbarForegrounds.muted,
                       opacity: 1,
@@ -1078,7 +1085,7 @@ export const ViewerControls: React.FC<ViewerControlsProps> = ({
                   onClick={deleteDisabled || deleteNavigationPending ? undefined : deleteAction.onClick}
                   disableTouchRipple={deleteNavigationPending}
                   aria-label={t("fileBrowser.confirmDelete.titleFile")}
-                  title={deleteAction?.title}
+                  title={deleteAction && toolbarActionTooltip(deleteAction)}
                   aria-haspopup="dialog"
                   sx={{ "&[aria-disabled='true']": { cursor: "default" } }}
                 >

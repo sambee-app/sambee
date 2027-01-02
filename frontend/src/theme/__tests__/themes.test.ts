@@ -11,6 +11,9 @@ import { builtInThemes, getDefaultTheme, getThemeById } from "../themes";
 // themes.test.ts
 //
 
+/** WCAG 2.2, success criterion 1.4.11, for parts of the user interface that are not text. */
+const MIN_FOCUS_RING_CONTRAST = 3;
+
 describe("Theme System - themes.ts", () => {
   it.each(builtInThemes)("keeps all $id syntax roles readable on viewer and code backgrounds", (definition) => {
     const document = definition.components!.markdownViewer!;
@@ -35,6 +38,22 @@ describe("Theme System - themes.ts", () => {
           getContrastRatio(requireTestValue(foreground), blend(requireTestValue(background), overlay, opacity))
         ).toBeGreaterThanOrEqual(4.5);
       }
+    }
+  });
+
+  it.each(builtInThemes)("has a focus ring that is visible on all surfaces of $id", (definition) => {
+    const { action, appBar, background, viewers } = resolveThemePalette(definition);
+    const surfaces = {
+      page: [action.focus, background.default],
+      "app bar": [appBar.focus, appBar.background],
+      ...Object.fromEntries(
+        Object.entries(viewers).map(([type, { toolbarText, toolbarBg }]) => [`${type} toolbar`, [toolbarText, toolbarBg]])
+      ),
+    };
+    for (const [name, colors] of Object.entries(surfaces)) {
+      const [ring, surface] = colors.map(requireTestValue) as [string, string];
+      const visible = blend(surface, ring, decomposeColor(ring).values[3] ?? 1);
+      expect(getContrastRatio(visible, surface), name).toBeGreaterThanOrEqual(MIN_FOCUS_RING_CONTRAST);
     }
   });
 

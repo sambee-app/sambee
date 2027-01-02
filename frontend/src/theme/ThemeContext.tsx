@@ -3,9 +3,11 @@ import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, 
 import api, { type StoredTheme } from "../services/api";
 import { authSession } from "../services/authSession";
 import { refreshCurrentUserSettings, useCurrentUserSetting } from "../services/userSettingsStore";
+import { getFocusOutline, getSurfaceFocusColor } from "./commonStyles";
 import { COMPACT_LAYOUT_SIZE } from "./constants";
 import { resolveHealthIndicatorColors } from "./healthIndicatorColors";
 import {
+  FOCUS_COLOR_CSS_VARIABLE,
   FORM_SURFACE_CSS_VARIABLE,
   getDarkChromeSurfaceColor,
   getOverlaySurfaceTokens,
@@ -22,8 +24,6 @@ import type { ThemeConfig } from "./types";
 //
 
 // Styling constants
-const FOCUS_OUTLINE_WIDTH_PX = 3;
-const FOCUS_OUTLINE_OFFSET_PX = 0;
 const SCROLLBAR_WIDTH_PX = 12;
 const SCROLLBAR_THUMB_BORDER_RADIUS_PX = 8;
 const SCROLLBAR_THUMB_MIN_HEIGHT_PX = 24;
@@ -128,7 +128,7 @@ export function SambeeThemeProvider({ children }: ThemeProviderProps) {
     const isDark = currentTheme.mode === "dark";
     const palette = resolveThemePalette(currentTheme);
     const { appBar, action, background, link, statusBar, text } = palette;
-    const focusColor = action.focus;
+    const focusColor = getSurfaceFocusColor(action.focus);
     const dialogSurfaces = getOverlaySurfaceTokens(background.default, currentTheme.mode, currentTheme.background?.chrome);
     const menuBackground = isDark ? getDarkChromeSurfaceColor(currentTheme) : background.default;
     const alertColors = currentTheme.components?.alert;
@@ -154,14 +154,8 @@ export function SambeeThemeProvider({ children }: ThemeProviderProps) {
     const scrollbarThumb = alpha(text.primary, isDark ? 0.4 : 0.28);
     const scrollbarTrack = alpha(text.primary, isDark ? 0.12 : 0.08);
 
-    const getButtonFocusOutline = (theme: Theme, color?: string) => {
-      const outlineColor = color === "warning" ? theme.palette.warning.main : color === "error" ? theme.palette.error.main : focusColor;
-
-      return {
-        outline: `${FOCUS_OUTLINE_WIDTH_PX}px solid ${outlineColor}`,
-        outlineOffset: `${FOCUS_OUTLINE_OFFSET_PX}px`,
-      };
-    };
+    const getButtonFocusOutline = (theme: Theme, color?: string) =>
+      getFocusOutline(color === "warning" ? theme.palette.warning.main : color === "error" ? theme.palette.error.main : focusColor);
 
     const theme = createTheme({
       // Custom breakpoints: 768px is the mobile/desktop threshold
@@ -226,11 +220,7 @@ export function SambeeThemeProvider({ children }: ThemeProviderProps) {
               "& .MuiSelect-select": { color: appBar.text },
               "& .MuiSelect-icon": { color: appBar.text },
               "& .MuiOutlinedInput-notchedOutline": { borderColor: appBar.text },
-              // Focus outline for buttons inside AppBar
-              "& .MuiButtonBase-root.Mui-focusVisible": {
-                outline: `${FOCUS_OUTLINE_WIDTH_PX}px solid ${appBar.focus}`,
-                outlineOffset: `${FOCUS_OUTLINE_OFFSET_PX}px`,
-              },
+              [FOCUS_COLOR_CSS_VARIABLE]: appBar.focus,
             },
           },
         },
@@ -421,10 +411,7 @@ export function SambeeThemeProvider({ children }: ThemeProviderProps) {
           },
           styleOverrides: {
             root: {
-              "&.Mui-focusVisible": {
-                outline: `${FOCUS_OUTLINE_WIDTH_PX}px solid ${focusColor}`,
-                outlineOffset: `${FOCUS_OUTLINE_OFFSET_PX}px`,
-              },
+              "&.Mui-focusVisible": getFocusOutline(focusColor),
             },
           },
         },

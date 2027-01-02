@@ -27,7 +27,7 @@ import {
   VIEWER_SHORTCUTS,
 } from "../../config/keyboardShortcuts";
 import { checkIsTransientError, getTransientErrorMessage, useApiRetry } from "../../hooks/useApiRetry";
-import { useKeyboardShortcuts, withShortcut } from "../../hooks/useKeyboardShortcuts";
+import { formatShortcut, useKeyboardShortcuts } from "../../hooks/useKeyboardShortcuts";
 import { useRoutedViewerEditing } from "../../hooks/useRoutedViewerEditing";
 import { useViewerDocumentTitle } from "../../hooks/useViewerDocumentTitle";
 import { useViewerSharing } from "../../hooks/useViewerSharing";
@@ -2292,7 +2292,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
           kind: "icon",
           icon: <Refresh fontSize={isMobile ? "small" : "medium"} />,
           label: t("viewer.text.retryEditing"),
-          title: withShortcut(COMMON_SHORTCUTS.RETRY_EDITING),
+          shortcut: formatShortcut(COMMON_SHORTCUTS.RETRY_EDITING),
           disabled: openingEditor || isAcquiring || isSaving || isTransitioning,
           onClick: () => void handleEnterEditMode(),
         }
@@ -2319,7 +2319,7 @@ export const MarkdownViewer: React.FC<ViewerComponentProps> = ({
         kind: "icon" as const,
         icon: <Keyboard />,
         label: helpLabel,
-        title: withShortcut({ ...(isEditing ? MARKDOWN_EDITOR_SHORTCUTS.SHOW_HELP : BROWSER_SHORTCUTS.SHOW_HELP), description: helpLabel }),
+        shortcut: formatShortcut(isEditing ? MARKDOWN_EDITOR_SHORTCUTS.SHOW_HELP : BROWSER_SHORTCUTS.SHOW_HELP),
         opens: "dialog" as const,
         onClick: isEditing ? handleShowEditorHelp : handleShowViewerHelp,
       },

@@ -1321,10 +1321,10 @@ describe("MarkdownViewer", () => {
     const more = screen.getByRole("button", { name: "More actions" });
     await user.click(more);
     const previewMenu = await screen.findByRole("menu", { name: "More actions" });
-    expect(within(previewMenu).queryByRole("menuitem", { name: "Delete file" })).not.toBeInTheDocument();
+    expect(within(previewMenu).queryByRole("menuitem", { name: /^Delete file/ })).not.toBeInTheDocument();
 
     act(finishDelete);
-    await within(previewMenu).findByRole("menuitem", { name: "Delete file" });
+    await within(previewMenu).findByRole("menuitem", { name: /^Delete file/ });
     await user.keyboard("{Escape}");
     await waitFor(() => {
       expect(previewMenu).not.toBeInTheDocument();
@@ -1338,7 +1338,7 @@ describe("MarkdownViewer", () => {
     expect(screen.getByRole("button", { name: "More actions" })).toBe(more);
     await user.click(more);
     const editorMenu = await screen.findByRole("menu", { name: "More actions" });
-    expect(within(editorMenu).queryByRole("menuitem", { name: "Delete file" })).not.toBeInTheDocument();
+    expect(within(editorMenu).queryByRole("menuitem", { name: /^Delete file/ })).not.toBeInTheDocument();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(editorMenu).not.toBeInTheDocument());
     expect(editor).toBeInTheDocument();
@@ -1746,8 +1746,8 @@ describe("MarkdownViewer", () => {
 
     const editor = await screen.findByRole("textbox", { name: "Markdown editor" });
     await userEvent.setup().click(screen.getByRole("button", { name: "More actions" }));
-    const shortcuts = screen.getByRole("menuitem", { name: "Keyboard shortcuts" });
-    expect(shortcuts).toHaveAttribute("title", "Keyboard shortcuts (F1)");
+    const shortcuts = screen.getByRole("menuitem", { name: "Keyboard shortcuts F1" });
+    expect(shortcuts).not.toHaveAttribute("title");
     await userEvent.setup().click(shortcuts);
 
     expect(await screen.findByRole("heading", { name: "Markdown editor shortcuts" })).toBeInTheDocument();
@@ -2392,7 +2392,7 @@ describe("MarkdownViewer", () => {
     await act(async () => heartbeat());
     const more = screen.getByRole("button", { name: "More actions" });
     await userEvent.click(more);
-    expect(screen.getByRole("menuitem", { name: "Retry editing" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("menuitem", { name: /^Retry editing/ })).toHaveAttribute("aria-disabled", "true");
     await userEvent.keyboard("{Escape}");
     await act(async () => rejectSave({ response: { status, data } }));
 
@@ -2404,8 +2404,8 @@ describe("MarkdownViewer", () => {
     expect(editor).toHaveValue(draft);
     expect(loadDraft("conn1", "/docs/readme.md", "markdown")?.content).toBe(draft);
     await userEvent.click(more);
-    if (status === 403) expect(screen.queryByRole("menuitem", { name: "Retry editing" })).not.toBeInTheDocument();
-    else expect(screen.getByRole("menuitem", { name: "Retry editing" })).not.toHaveAttribute("aria-disabled");
+    if (status === 403) expect(screen.queryByRole("menuitem", { name: /^Retry editing/ })).not.toBeInTheDocument();
+    else expect(screen.getByRole("menuitem", { name: /^Retry editing/ })).not.toHaveAttribute("aria-disabled");
   });
 
   it.each([false, true])("waits for the Markdown draft before reacquiring the lock (discard: %s)", async (discard) => {

@@ -20,6 +20,7 @@ These files define the keyboard and command model:
 | `frontend/src/pages/FileBrowser.tsx` | registers browser-level shortcuts and routes command actions |
 | `frontend/src/pages/FileBrowser/FileBrowserPane.tsx` | handles strict file-list-focused folder-tab shortcuts (`Left`, `Right`, create, close, show all) |
 | `frontend/src/components/Viewer/` | consumes shared shortcut definitions for viewer behavior and tooltip labels |
+| `frontend/src/components/MenuShortcut.tsx` | shows the shortcut of a menu item |
 | `frontend/src/components/Viewer/CodeMirrorFindReplacePopover.tsx` | shared compact find, match-option, and replacement controls for CodeMirror editors |
 
 The system is intentionally split so shortcuts stay declarative while feature surfaces keep control of their own runtime behavior.
@@ -48,14 +49,12 @@ export const COMMON_SHORTCUTS = {
     keys: "Escape",
     description: "Close",
     label: "Esc",
-    allowInInput: true,
   },
   DOWNLOAD: {
     id: "download",
-    keys: "s",
+    keys: "d",
     description: "Download",
-    label: "Ctrl+S",
-    ctrl: true,
+    label: "D",
   },
 } as const;
 ```
@@ -108,13 +107,18 @@ useKeyboardShortcuts({
 
 That split keeps the registry declarative and keeps feature logic in the feature component.
 
-## Labels and Tooltip Reuse
+## Shortcuts in Tooltips and Menus
 
-Viewer controls and similar UI surfaces should reuse the same shortcut definition instead of duplicating string formatting.
+Users learn shortcuts from the controls they already use. So each control shows its shortcut, and takes it from the shared definition:
 
-The shared formatter can turn a shortcut definition into a tooltip label such as `Download (Ctrl+S)`.
+- **Buttons** show it in the tooltip, for example `Download (D)`. `withShortcut` creates this text from a definition, and `withShortcutLabel` adds a shortcut to another text.
+- **Menu items** show it at the end of the line. Put `<MenuShortcut shortcut={formatShortcut(...)} />` as the last child into the `MenuItem`. Phones hide it, because they have no keyboard.
 
-That matters because a changed shortcut should update viewer behavior and visible affordances together.
+Tooltips of menu items contain only explanations, for example why an action isn't available. Don't repeat the shortcut there.
+
+In the viewers, give a `ViewerToolbarAction` its `shortcut`, and a `title` only if the action needs an explanation. The toolbar then shows the shortcut in the tooltip of the button or in **More actions**, depending on the place of the action.
+
+Show a shortcut only if it does the same as the menu item. In the row menu of a base, **Open note** shows `Enter` only for the name, because `Enter` edits the cell in most other columns.
 
 ## Browser Commands Versus Raw Shortcuts
 
@@ -161,7 +165,7 @@ The file browser quick bar supports three modes:
 `UnifiedSearchBar` uses the same mode selector at every width. Its icon shows the current mode, and its menu shows the full mode names.
 Keep the visible content equally inset from both edges, whether the bar shows a shortcut hint, a clear button, or only text at the end. Use a denser bar on desktop and keep the mode and clear buttons at least 44 by 44 CSS pixels in the compact layout.
 Keep a gap between the mode icon and arrow. When centering the pair, measure from the visible shapes, not from the SVG boxes.
-Use the shared toolbar focus accent for quick-bar buttons. Inset each button's focus ring so it stays separate from the outer quick-bar ring.
+Use `getPillButtonFocusVisibleBoxShadow` for the focus ring of quick-bar buttons. Inset each button's focus ring so it stays separate from the outer quick-bar ring.
 
 Use the same label typography, row padding, and active-row fill for Quick navigation results and Live search options. Show current option values as secondary text. In forced-colors mode, keep a visible outline on the focused option.
 
@@ -229,6 +233,10 @@ That pattern is better than registering multiple conflicting `Escape` shortcuts 
 - behavior remains explicit in the component state logic
 - conflicts are easier to reason about and test
 
+### `Escape` in Viewers
+
+In all viewers and in the file browser, the first step is always the same: If a control has the focus, `Escape` returns the focus to the content. This needs a `keydown` handler on the viewer, because `useKeyboardShortcuts` ignores `Escape` while a button has the focus. The handler must ignore events that another handler used already (`defaultPrevented`), and events of an input method (`isImeKeyEvent`).
+
 ### Priority as an Escape Hatch
 
 In rare cases, multiple handlers for one key are unavoidable. The system supports a `priority` field so higher-priority candidates are evaluated first.
@@ -241,7 +249,7 @@ When you add a shortcut, keep the workflow centralized.
 
 1. define the shortcut in `config/keyboardShortcuts.ts`
 1. bind it through `useKeyboardShortcuts` in the feature component
-1. reuse the same definition for tooltip or help-surface labels
+1. reuse the same definition for tooltips, menus, and the shortcuts help
 1. test both the runtime behavior and the visible affordance
 
 Typical sequence:

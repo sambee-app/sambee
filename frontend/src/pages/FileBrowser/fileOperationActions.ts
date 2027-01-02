@@ -1,3 +1,4 @@
+import { withShortcutLabel } from "../../hooks/useKeyboardShortcuts";
 import type { BrowserItem, ContentLocation } from "./contentProviders";
 import type { PaneId } from "./types";
 
@@ -187,7 +188,7 @@ export function createFileOperationActions({
         priority: placement.priority,
         label,
         shortcut,
-        tooltip: `${label}${shortcut ? ` (${shortcut})` : ""}${unavailableReason ? `: ${unavailableReason}` : ""}`,
+        tooltip: `${withShortcutLabel(label, shortcut)}${unavailableReason ? `: ${unavailableReason}` : ""}`,
         enabled: actionAvailability.available,
         unavailableReason,
         onClick: handlers[definition.id],

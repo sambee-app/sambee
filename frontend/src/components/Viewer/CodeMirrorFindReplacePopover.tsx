@@ -12,7 +12,7 @@ import {
   withShortcut,
 } from "../../hooks/useKeyboardShortcuts";
 import { SCROLLBAR, TOOLBAR_HEIGHT } from "../../theme/constants";
-import { getOverlaySurfaceTokens } from "../../theme/palette";
+import { FOCUS_COLOR_CSS_VARIABLE, getOverlaySurfaceTokens } from "../../theme/palette";
 import { CODEMIRROR_FIND_REPLACE_REPLACE_INPUT_ATTRIBUTE } from "./codeMirrorFindReplaceConstants";
 import { viewerFullscreenContainer } from "./viewerSurfaces";
 
@@ -235,6 +235,8 @@ export function CodeMirrorFindReplacePopover({
         role="search"
         sx={{
           backgroundColor: dialogSurfaces.paper,
+          // The panel can be in the toolbar of the viewer, which has another background.
+          [FOCUS_COLOR_CSS_VARIABLE]: theme.palette.action.focus,
           border: 1,
           borderColor: "divider",
           boxShadow: 8,

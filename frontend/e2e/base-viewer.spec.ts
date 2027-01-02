@@ -295,6 +295,30 @@ test.describe("Base viewer", () => {
     expect(places).toEqual([panes, panes]);
   });
 
+  test("shows the keyboard focus on the toolbar, and returns to the table with Escape", async ({ page }) => {
+    await openBase(page);
+    const grid = page.getByRole("grid");
+    await expect(grid).toBeFocused();
+    for (const name of ["Search", "More actions", "Close"]) {
+      await page.keyboard.press("Tab");
+      const button = page.getByRole("button", { name, exact: true });
+      await expect(button).toBeFocused();
+      // The theme for the page has dark rings, and this toolbar is dark.
+      const color = await button.evaluate((element) => getComputedStyle(element).color);
+      await expect(button).toHaveCSS("outline-color", color);
+      await expect(button).toHaveCSS("outline-style", "solid");
+    }
+    await page.keyboard.press("Escape");
+    await expect(grid).toBeFocused();
+    await page.getByRole("button", { name: "View: All" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menuitem", { name: "Open" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(grid).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(grid).toBeHidden();
+  });
+
   test("returns from the text of the base to the same view, and shows the changes of the user", async ({ page }) => {
     const server = await openBase(page);
     await page.getByRole("button", { name: "View: All" }).click();

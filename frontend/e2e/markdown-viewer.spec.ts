@@ -973,7 +973,7 @@ for (const width of [320, 393]) {
     await expect(page.getByRole("status", { name: "Opening editor..." })).toHaveCount(0);
     await more.click();
     const menu = page.getByRole("menu");
-    await expect(menu.getByRole("menuitem", { name: /^(Keyboard shortcuts|Documentation|Issues|Discussions)$/ })).toHaveCount(0);
+    await expect(menu.getByRole("menuitem", { name: /^(Keyboard shortcuts|Documentation|Issues|Discussions)/ })).toHaveCount(0);
     await expect(menu.getByRole("menuitem").filter({ hasText: /^(Find|Replace)$/ })).toHaveText(["Find", "Replace"]);
     const download = menu.getByRole("menuitem", { name: "Download", exact: true });
     await expect(download).toBeVisible();

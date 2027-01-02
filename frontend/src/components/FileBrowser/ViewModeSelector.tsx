@@ -12,6 +12,7 @@ import {
   secondaryStripButtonLabelSx,
   secondaryStripButtonSx,
 } from "../../theme/commonStyles";
+import { MenuShortcut } from "../MenuShortcut";
 import { PillButtonTooltip } from "./PillButtonTooltip";
 import { VIEW_MODE_SELECTOR_STRINGS } from "./viewModeSelectorStrings";
 
@@ -41,9 +42,7 @@ export function ViewModeSelector({ viewMode, onViewModeChange, onAfterChange, di
     <MenuItem onClick={() => handleModeChange(mode)} selected={viewMode === mode} sx={{ display: "flex", gap: 1 }}>
       <Icon fontSize="small" sx={{ display: "flex" }} />
       {VIEW_MODE_SELECTOR_STRINGS.optionLabel(mode)}
-      <Typography component="kbd" variant="caption" sx={{ marginInlineStart: "auto", color: "text.secondary", whiteSpace: "nowrap" }}>
-        {formatShortcut(shortcut)}
-      </Typography>
+      <MenuShortcut shortcut={formatShortcut(shortcut)} />
     </MenuItem>
   );
 

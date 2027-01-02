@@ -3,6 +3,7 @@ import { Box, Button, IconButton, Menu, MenuItem, Tooltip } from "@mui/material"
 import React, { useLayoutEffect, useRef, useState } from "react";
 import type { FileOperationAction } from "../../pages/FileBrowser/fileOperationActions";
 import { fileOperationsToolbarButtonSx, fileOperationsToolbarOverflowButtonSx, fileOperationsToolbarSx } from "../../theme/commonStyles";
+import { MenuShortcut } from "../MenuShortcut";
 
 const BUTTON_GAP_PX = 8;
 
@@ -119,7 +120,7 @@ export function FileOperationsToolbar({ actions, moreLabel, onUploadTriggerChang
 
       <Menu anchorEl={moreAnchor} open={Boolean(moreAnchor)} onClose={() => setMoreAnchor(null)}>
         {overflowActions.map((action) => (
-          <Tooltip key={action.id} title={action.tooltip} placement="right">
+          <Tooltip key={action.id} title={action.unavailableReason ?? ""} placement="right">
             <span>
               <MenuItem
                 disabled={!action.enabled}
@@ -129,6 +130,7 @@ export function FileOperationsToolbar({ actions, moreLabel, onUploadTriggerChang
                 }}
               >
                 {action.label}
+                <MenuShortcut shortcut={action.shortcut} />
               </MenuItem>
             </span>
           </Tooltip>

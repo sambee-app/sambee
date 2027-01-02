@@ -1,7 +1,7 @@
 import { DescriptionOutlined, Edit, Keyboard, Notes, Print, Save } from "@mui/icons-material";
 import { CircularProgress } from "@mui/material";
 import { COMMON_SHORTCUTS } from "../../config/keyboardShortcuts";
-import { withShortcut } from "../../hooks/useKeyboardShortcuts";
+import { formatShortcut, withShortcut, withShortcutLabel } from "../../hooks/useKeyboardShortcuts";
 import { translate } from "../../i18n";
 import { ToolbarIconButton } from "../FileBrowser/ToolbarIconButton";
 import type { ViewerToolbarAction } from "./ViewerControls";
@@ -13,6 +13,10 @@ interface CommonViewerToolbarActionOptions {
   busy?: boolean;
   id?: string;
 }
+
+/** The tooltip of a button for the action. */
+export const toolbarActionTooltip = ({ title, label, shortcut }: Pick<ViewerToolbarAction, "title" | "label" | "shortcut">): string =>
+  title ?? withShortcutLabel(label, shortcut);
 
 export function EditorShortcutsButton({ onClick, shortcut }: { onClick: () => void; shortcut: Parameters<typeof withShortcut>[0] }) {
   const label = translate("fileBrowser.chrome.helpMenu.keyboardShortcuts");
@@ -35,6 +39,7 @@ function createIconToolbarAction({
   disabled,
   busy,
   title,
+  shortcut,
   placement,
 }: {
   id: string;
@@ -44,6 +49,7 @@ function createIconToolbarAction({
   disabled?: boolean;
   busy?: boolean;
   title?: string;
+  shortcut?: string;
   placement?: "save";
 }): ViewerToolbarAction {
   return {
@@ -55,6 +61,7 @@ function createIconToolbarAction({
     disabled,
     busy,
     title,
+    shortcut,
     placement,
   };
 }
@@ -71,7 +78,7 @@ export function createEditToolbarAction({
     icon: <Edit fontSize={getToolbarIconFontSize(isMobile)} />,
     onClick,
     disabled,
-    title: withShortcut(COMMON_SHORTCUTS.EDIT),
+    shortcut: formatShortcut(COMMON_SHORTCUTS.EDIT),
   });
 }
 
@@ -89,7 +96,7 @@ export function createSaveToolbarAction({
     onClick,
     disabled,
     busy,
-    title: withShortcut(COMMON_SHORTCUTS.SAVE),
+    shortcut: formatShortcut(COMMON_SHORTCUTS.SAVE),
     placement: "save",
   });
 }

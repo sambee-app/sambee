@@ -39,7 +39,7 @@ describe("DesktopToolbarActions", () => {
     );
 
     fireEvent.click(screen.getByLabelText("Help"));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Keyboard shortcuts" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Keyboard shortcuts ?" }));
     expect(onOpenHelp).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByLabelText("Help"));
